@@ -59,4 +59,5 @@ class TelegramUpdateReceipt(Base):
     __tablename__ = "telegram_update_receipts"
 
     update_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    status: Mapped[str] = mapped_column(String(24), default="received", nullable=False)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
