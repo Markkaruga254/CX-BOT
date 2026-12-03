@@ -1,3 +1,4 @@
+import json
 from urllib.parse import quote
 
 import httpx
@@ -19,7 +20,7 @@ class ERPNextClient:
         self._timeout = timeout
 
     async def get_doc(self, doctype: str, name: str) -> dict:
-        url = f"{self._base_url}/api/resource/{quote(doctype)}/{quote(name)}"
+        url = f"{self._base_url}/api/resource/{quote(doctype, safe='')}/{quote(name, safe='')}"
         async with httpx.AsyncClient(timeout=self._timeout) as client:
             response = await client.get(url, headers={"Authorization": self._authorization})
             response.raise_for_status()
@@ -36,16 +37,16 @@ class ERPNextClient:
     ) -> list[dict]:
         params: dict[str, str | int] = {"limit_page_length": limit_page_length}
         if fields is not None:
-            import json
-
             params["fields"] = json.dumps(fields)
         if filters is not None:
-            import json
-
             params["filters"] = json.dumps(filters)
-        url = f"{self._base_url}/api/resource/{quote(doctype)}"
+        url = f"{self._base_url}/api/resource/{quote(doctype, safe='')}"
         async with httpx.AsyncClient(timeout=self._timeout) as client:
-            response = await client.get(url, params=params, headers={"Authorization": self._authorization})
+            response = await client.get(
+                url,
+                params=params,
+                headers={"Authorization": self._authorization},
+            )
             response.raise_for_status()
             payload = response.json()
         return payload["data"]
