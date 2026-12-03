@@ -75,22 +75,14 @@ async def receive_telegram_update(
         try:
             await processor.process(update)
         except Exception as exc:
-            # The receipt remains retryable; Telegram can redeliver the update.
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Could not process Telegram message",
             ) from exc
         return {
-            "status": "replied",
+            "status": "accepted",
             "update_id": update.update_id,
             "has_message": True,
-        }
-
-    if not recorded and processed:
-        return {
-            "status": "duplicate",
-            "update_id": update.update_id,
-            "has_message": update.message is not None,
         }
 
     return {
