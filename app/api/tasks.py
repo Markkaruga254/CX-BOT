@@ -8,7 +8,6 @@ from pydantic import BaseModel, Field
 from app.agent.telegram_processor import UpdateAlreadyProcessing
 from app.config import get_settings
 
-
 router = APIRouter(tags=["internal-tasks"])
 
 
