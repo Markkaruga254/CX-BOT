@@ -7,7 +7,7 @@ CX-BOT connects Telegram customer and staff conversations to an agency's ERPNext
 ## MVP architecture
 
 - **API:** Python + FastAPI on Google Cloud Run
-- **AI:** Vertex AI Gemini for structured lead-intake extraction and controlled tool selection
+- **AI:** Vertex AI Gemini for structured lead-intake extraction and controlled agent actions
 - **CRM:** Existing ERPNext instance through its REST API
 - **Application state:** PostgreSQL on Cloud SQL
 - **Async work:** Cloud Tasks for follow-ups and retryable operations
@@ -16,11 +16,10 @@ CX-BOT connects Telegram customer and staff conversations to an agency's ERPNext
 
 ## Current implementation
 
-The lead-qualification milestone adds a typed extraction schema, a Vertex AI Gemini provider, an orchestration service, and an in-memory CRM test double. The agent merges facts across turns, asks for the next missing qualification detail, and creates a mock lead only when service interest, a contact method, timeline, and buying intent are present.
-
-The protected development endpoint is POST /api/v1/agent/qualify. It requires the X-Agent-API-Key header, AGENT_API_KEY, Google Cloud project configuration, and a Vertex AI model. The mock CRM is process-local and resets on restart; it is not production storage and is not a substitute for ERPNext.
-
-This milestone is not yet connected to Telegram or ERPNext. The next steps are durable conversation state, controlled CRM operations, and then Telegram message handling.
+- A protected development endpoint at `POST /api/v1/agent/qualify` uses Vertex AI to extract structured lead details and a process-local `MockCRM` test double. It requires `X-Agent-API-Key`, `AGENT_API_KEY`, `GOOGLE_CLOUD_PROJECT`, and `VERTEX_AI_MODEL`.
+- The Telegram transport layer validates incoming update payloads and provides a small outbound Bot API client. The webhook verifies Telegram's secret-token header.
+- **Telegram updates are not yet passed to the agent.** The webhook currently validates and acknowledges payloads only. Durable conversation storage is the next prerequisite, so process restarts or multiple Cloud Run instances cannot silently lose context.
+- ERPNext remains the intended production CRM source of truth. The mock CRM is development-only and resets on restart.
 
 ## Engineering principles
 
@@ -45,7 +44,7 @@ Requirements: Python 3.12+ and pip.
 
 The health endpoint is available at http://localhost:8000/healthz; API documentation is at http://localhost:8000/docs.
 
-Run checks with ruff check . and pytest -q. The Telegram webhook intentionally returns 503 until a webhook secret is configured. Never commit .env or real credentials.
+Run checks with `ruff check .` and `pytest -q`. Never commit `.env` or real credentials.
 
 ## Deployment
 
