@@ -1,8 +1,8 @@
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import select
 from pydantic import SecretStr
+from sqlalchemy import select
 
 from app.api.telegram import router as telegram_router
 from app.config import Settings
