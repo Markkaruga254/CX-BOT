@@ -42,6 +42,7 @@ async def test_cloud_tasks_queue_creates_oidc_authenticated_deterministic_task()
     http_request = task["http_request"]
     assert request["parent"].endswith("/queues/telegram-inbox")
     assert task["name"].endswith("/tasks/telegram-update-12345")
+    assert task["dispatch_deadline"] == {"seconds": 600}
     assert http_request["http_method"] == tasks_v2.HttpMethod.POST
     assert json.loads(http_request["body"]) == {"update_id": "12345"}
     assert http_request["oidc_token"] == {
