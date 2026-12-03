@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import (
     Conversation,
     Message,
+    TelegramUpdatePayload,
     TelegramUpdateProcessing,
     TelegramUpdateReceipt,
 )
@@ -64,10 +65,16 @@ class ConversationRepository:
             TelegramUpdateProcessing(
                 update_id=str(update.update_id),
                 status="pending" if eligible else "processed",
-                payload=update.model_dump(mode="json", by_alias=True) if eligible else {},
                 processed_at=None if eligible else datetime.now(UTC),
             )
         )
+        if eligible:
+            self._session.add(
+                TelegramUpdatePayload(
+                    update_id=str(update.update_id),
+                    payload=update.model_dump(mode="json", by_alias=True),
+                )
+            )
         if message is None or message.chat.type != "private":
             await self._session.commit()
             return True
@@ -146,8 +153,11 @@ class ConversationRepository:
         return state.status if state is not None else None
 
     async def get_update_payload(self, update_id: str) -> dict | None:
-        state = await self._session.get(TelegramUpdateProcessing, update_id)
-        return state.payload if state is not None and state.payload else None
+        return await self._session.scalar(
+            select(TelegramUpdatePayload.payload).where(
+                TelegramUpdatePayload.update_id == update_id
+            )
+        )
 
     async def claim_update(self, update_id: str) -> bool:
         """Atomically claim pending/failed work, or reclaim an expired processing lease."""
