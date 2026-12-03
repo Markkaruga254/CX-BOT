@@ -1,3 +1,4 @@
+import asyncio
 from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
@@ -52,7 +53,8 @@ async def process_telegram_task(
         )
 
     try:
-        verify_cloud_tasks_oidc_token(
+        await asyncio.to_thread(
+            verify_cloud_tasks_oidc_token,
             authorization.removeprefix("Bearer ").strip(),
             audience=settings.telegram_task_oidc_audience,
             service_account_email=settings.telegram_task_service_account_email,
