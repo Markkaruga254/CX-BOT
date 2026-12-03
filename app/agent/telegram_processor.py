@@ -6,7 +6,7 @@ from app.integrations.telegram import TelegramClient, TelegramUpdate
 
 
 class TelegramConversationProcessor:
-    """Connects persisted private-chat messages to qualification and Telegram replies."""
+    """Processes one claimed private-chat update and sends its qualification reply."""
 
     def __init__(
         self,
@@ -31,32 +31,44 @@ class TelegramConversationProcessor:
         ):
             return None
 
+        update_id = str(update.update_id)
         async with self._database.sessions() as session:
             repository = ConversationRepository(session)
+            if not await repository.claim_update(update_id):
+                return None
             conversation = await repository.get_telegram_conversation(str(message.chat.id))
             if conversation is None:
+                await repository.mark_update_failed(update_id, "Persisted conversation not found")
                 raise LookupError("Persisted Telegram conversation was not found")
             previous = (
                 QualificationExtraction.model_validate(conversation.qualification_state)
                 if conversation.qualification_state
                 else None
             )
+            conversation_id = conversation.id
+
+        try:
             result = await self._agent.handle(
                 QualificationRequest(
-                    conversation_id=conversation.id,
+                    conversation_id=conversation_id,
                     message=message.text.strip(),
                     previous_state=previous,
                 )
             )
-
-        sent = await self._telegram.send_message(message.chat.id, result.reply)
-        telegram_message_id = str(sent["message_id"])
-        async with self._database.sessions() as session:
-            await ConversationRepository(session).save_agent_reply(
-                conversation_id=result.conversation_id,
-                update_id=str(update.update_id),
-                qualification_state=result.qualification.model_dump(),
-                reply=result.reply,
-                external_message_id=telegram_message_id,
-            )
-        return result.reply
+            sent = await self._telegram.send_message(message.chat.id, result.reply)
+            telegram_message_id = str(sent["message_id"])
+            async with self._database.sessions() as session:
+                await ConversationRepository(session).save_agent_reply(
+                    conversation_id=result.conversation_id,
+                    update_id=update_id,
+                    qualification_state=result.qualification.model_dump(),
+                    reply=result.reply,
+                    external_message_id=telegram_message_id,
+                )
+            return result.reply
+        except Exception as exc:
+            async with self._database.sessions() as session:
+                await ConversationRepository(session).mark_update_failed(
+                    update_id, f"{type(exc).__name__}: {exc}"
+                )
+            raise
