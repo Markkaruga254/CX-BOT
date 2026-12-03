@@ -4,6 +4,7 @@ from fastapi import APIRouter, Header, HTTPException, Request, status
 from pydantic import ValidationError
 
 from app.config import get_settings
+from app.db.repository import ConversationRepository
 from app.integrations.telegram import TelegramUpdate
 
 router = APIRouter(prefix="/webhooks", tags=["telegram"])
@@ -38,10 +39,25 @@ async def receive_telegram_update(
             detail="Invalid Telegram update payload",
         ) from exc
 
-    # Message processing waits for durable conversation storage so updates are
-    # not silently lost across restarts or multiple Cloud Run instances.
+    database = getattr(request.app.state, "database", None)
+    if database is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Conversation storage is not configured",
+        )
+
+    try:
+        async with database.sessions() as session:
+            recorded = await ConversationRepository(session).record_telegram_update(update)
+    except Exception as exc:
+        # Return a non-2xx response so Telegram retries instead of losing the update.
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Could not persist Telegram update",
+        ) from exc
+
     return {
-        "status": "accepted",
+        "status": "stored" if recorded else "duplicate",
         "update_id": update.update_id,
         "has_message": update.message is not None,
     }
