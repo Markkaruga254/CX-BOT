@@ -52,11 +52,28 @@ async def test_qualified_lead_is_created_idempotently() -> None:
     assert len(crm.leads) == 1
 
 
-def test_previous_facts_are_not_lost_when_new_extraction_is_partial() -> None:
+@pytest.mark.asyncio
+async def test_partial_followup_does_not_erase_existing_facts() -> None:
     previous = QualificationExtraction(
         contact_name="Amina", service_interest="SEO", timeline="this month", intent="buying"
     )
-    current = QualificationExtraction(summary="Customer confirmed interest")
-    merged = previous.model_dump(exclude_none=True)
-    merged.update(current.model_dump(exclude_none=True))
-    assert QualificationExtraction.model_validate(merged).service_interest == "SEO"
+    agent = LeadQualificationAgent(
+        provider=FakeProvider(QualificationExtraction(budget_range="KES 20,000-30,000")),
+        crm=MockCRM(),
+    )
+    result = await agent.handle(
+        QualificationRequest(
+            conversation_id="conv-3",
+            message="My budget is 20 to 30 thousand shillings",
+            previous_state=previous,
+        )
+    )
+    assert result.qualification.contact_name == "Amina"
+    assert result.qualification.service_interest == "SEO"
+    assert result.qualification.intent == "buying"
+    assert result.qualification.status == "qualified"
+
+
+def test_extraction_confidence_is_bounded() -> None:
+    with pytest.raises(ValueError):
+        QualificationExtraction(confidence=1.5)
