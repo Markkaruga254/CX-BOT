@@ -1,8 +1,10 @@
 import secrets
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
+from pydantic import ValidationError
 
 from app.config import get_settings
+from app.integrations.telegram import TelegramUpdate
 
 router = APIRouter(prefix="/webhooks", tags=["telegram"])
 
@@ -11,7 +13,7 @@ router = APIRouter(prefix="/webhooks", tags=["telegram"])
 async def receive_telegram_update(
     request: Request,
     x_telegram_bot_api_secret_token: str | None = Header(default=None),
-) -> dict[str, str]:
+) -> dict[str, int | str | bool]:
     configured_secret = get_settings().telegram_webhook_secret
     if configured_secret is None:
         raise HTTPException(
@@ -28,6 +30,18 @@ async def receive_telegram_update(
             detail="Invalid webhook token",
         )
 
-    # The agent pipeline will be connected here. Parse now to reject malformed JSON early.
-    await request.json()
-    return {"status": "accepted"}
+    try:
+        update = TelegramUpdate.model_validate(await request.json())
+    except (ValidationError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid Telegram update payload",
+        ) from exc
+
+    # Message processing waits for durable conversation storage so updates are
+    # not silently lost across restarts or multiple Cloud Run instances.
+    return {
+        "status": "accepted",
+        "update_id": update.update_id,
+        "has_message": update.message is not None,
+    }
