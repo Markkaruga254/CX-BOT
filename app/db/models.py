@@ -63,10 +63,13 @@ class TelegramUpdateReceipt(Base):
 
 
 class TelegramUpdateProcessing(Base):
-    """Processing state is separate so existing inbox tables need no column migration."""
+    """Durable processing lease and retry state for one Telegram update."""
 
     __tablename__ = "telegram_update_processing"
 
     update_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    status: Mapped[str] = mapped_column(String(24), default="processed", nullable=False)
-    processed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False)
+    attempt_count: Mapped[int] = mapped_column(default=0, nullable=False)
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
