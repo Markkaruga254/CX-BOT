@@ -65,9 +65,9 @@ async def test_processor_qualifies_persists_and_sends_reply_once():
     processor = TelegramConversationProcessor(database=database, agent=agent, telegram=client)
 
     try:
-        reply = await processor.process(update)
+        reply = await processor.process_update(str(update.update_id))
         assert reply == "What name or phone number should our team use to reach you?"
-        assert await processor.process(update) is None
+        assert await processor.process_update(str(update.update_id)) is None
         assert len(requests) == 1
         assert requests[0].url.path.endswith("/sendMessage")
         async with database.sessions() as session:
