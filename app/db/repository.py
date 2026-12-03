@@ -212,6 +212,9 @@ class ConversationRepository:
             state.processed_at = datetime.now(UTC)
             state.claimed_at = None
             state.last_error = None
+        payload = await self._session.get(TelegramUpdatePayload, update_id)
+        if payload is not None:
+            await self._session.delete(payload)
         if commit:
             await self._session.commit()
 
