@@ -6,9 +6,8 @@ from app.agent.crm import MockCRM
 from app.agent.schemas import QualificationExtraction
 from app.agent.service import LeadQualificationAgent
 from app.agent.telegram_processor import TelegramConversationProcessor
-from app.config import Settings
 from app.db.database import Database
-from app.db.models import Conversation, Message, TelegramUpdateReceipt
+from app.db.models import Conversation, Message, TelegramUpdateProcessing
 from app.integrations.telegram import TelegramClient, TelegramUpdate
 
 
@@ -62,7 +61,7 @@ async def test_processor_qualifies_persists_and_sends_reply():
             assert conversation.qualification_state["service_interest"] == "social media marketing"
             messages = (await session.scalars(select(Message))).all()
             assert len(messages) == 2
-            receipt = await session.get(TelegramUpdateReceipt, "777")
+            receipt = await session.get(TelegramUpdateProcessing, "777")
             assert receipt.status == "processed"
     finally:
         await database.close()
