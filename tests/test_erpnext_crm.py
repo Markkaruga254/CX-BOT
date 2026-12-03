@@ -1,0 +1,146 @@
+from datetime import date, timedelta
+
+import pytest
+
+from app.agent.schemas import QualificationState
+from app.integrations.erpnext_crm import CRMValidationError, ERPNextCRM
+
+
+class FakeERPNextClient:
+    def __init__(self, matches=None):
+        self.matches = matches or []
+        self.created = []
+
+    async def list_docs(self, doctype, **kwargs):
+        assert doctype == "Lead"
+        return self.matches
+
+    async def create_doc(self, doctype, values):
+        self.created.append((doctype, values))
+        return {"name": f"{doctype.upper()}-0001"}
+
+
+@pytest.mark.asyncio
+async def test_qualified_lead_reuses_existing_lead_with_same_phone():
+    client = FakeERPNextClient(matches=[{"name": "CRM-LEAD-0007"}])
+    crm = ERPNextCRM(client)
+    qualification = QualificationState(
+        contact_name="Amina",
+        contact_phone="+254700000001",
+        service_interest="Social media marketing",
+        timeline="This month",
+        intent="buying",
+    )
+
+    lead_id = await crm.create_lead(
+        conversation_id="conversation-1",
+        qualification=qualification,
+    )
+
+    assert lead_id == "CRM-LEAD-0007"
+    assert client.created == []
+
+
+@pytest.mark.asyncio
+async def test_qualified_lead_maps_only_supported_standard_fields():
+    client = FakeERPNextClient()
+    crm = ERPNextCRM(client)
+    qualification = QualificationState(
+        contact_name="Amina",
+        business_name="Coast Traders",
+        contact_phone="+254700000001",
+        service_interest="Social media marketing",
+        timeline="This month",
+        intent="buying",
+    )
+
+    lead_id = await crm.create_lead(
+        conversation_id="conversation-2",
+        qualification=qualification,
+    )
+
+    assert lead_id == "LEAD-0001"
+    assert client.created == [
+        (
+            "Lead",
+            {
+                "lead_name": "Amina",
+                "status": "Lead",
+                "company_name": "Coast Traders",
+                "mobile_no": "+254700000001",
+            },
+        )
+    ]
+
+
+@pytest.mark.asyncio
+async def test_unqualified_conversation_cannot_create_lead():
+    client = FakeERPNextClient()
+    crm = ERPNextCRM(client)
+    qualification = QualificationState(
+        contact_name="Amina",
+        service_interest="Social media marketing",
+        intent="researching",
+    )
+
+    with pytest.raises(CRMValidationError, match="Only qualified"):
+        await crm.create_lead(conversation_id="conversation-3", qualification=qualification)
+
+
+@pytest.mark.asyncio
+async def test_create_opportunity_links_back_to_lead():
+    client = FakeERPNextClient()
+    crm = ERPNextCRM(client)
+
+    opportunity_id = await crm.create_opportunity(
+        lead_id="CRM-LEAD-0001",
+        title="Coast Traders — social media campaign",
+    )
+
+    assert opportunity_id == "OPPORTUNITY-0001"
+    assert client.created == [
+        (
+            "Opportunity",
+            {
+                "opportunity_from": "Lead",
+                "party_name": "CRM-LEAD-0001",
+                "opportunity_type": "Sales",
+                "title": "Coast Traders — social media campaign",
+                "status": "Open",
+            },
+        )
+    ]
+
+
+@pytest.mark.asyncio
+async def test_create_followup_links_to_lead_and_rejects_past_dates():
+    client = FakeERPNextClient()
+    crm = ERPNextCRM(client)
+    due_date = date.today() + timedelta(days=1)
+
+    todo_id = await crm.create_followup(
+        lead_id="CRM-LEAD-0001",
+        description="Call the prospect to confirm campaign budget.",
+        due_date=due_date,
+        allocated_to="sales@example.com",
+    )
+
+    assert todo_id == "TODO-0001"
+    assert client.created[0] == (
+        "ToDo",
+        {
+            "description": "Call the prospect to confirm campaign budget.",
+            "reference_type": "Lead",
+            "reference_name": "CRM-LEAD-0001",
+            "date": due_date.isoformat(),
+            "status": "Open",
+            "allocated_to": "sales@example.com",
+        },
+    )
+
+    with pytest.raises(CRMValidationError, match="cannot be in the past"):
+        await crm.create_followup(
+            lead_id="CRM-LEAD-0001",
+            description="Too late",
+            due_date=date.today() - timedelta(days=1),
+        )
