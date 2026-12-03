@@ -1,6 +1,6 @@
 import httpx
-from pydantic import SecretStr
 import pytest
+from pydantic import SecretStr
 from sqlalchemy import func, select
 
 from app.api import telegram as telegram_api
