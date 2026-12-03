@@ -16,9 +16,12 @@ CX-BOT connects Telegram customer and staff conversations to an agency's ERPNext
 
 ## Current implementation
 
-- A protected development endpoint at `POST /api/v1/agent/qualify` uses Vertex AI to extract structured lead details and a process-local `MockCRM` test double. It requires `X-Agent-API-Key`, `AGENT_API_KEY`, `GOOGLE_CLOUD_PROJECT`, and `VERTEX_AI_MODEL`.
-- The Telegram transport layer validates incoming update payloads and provides a small outbound Bot API client. The webhook verifies Telegram's secret-token header.
-- **Telegram updates are not yet passed to the agent.** The webhook currently validates and acknowledges payloads only. Durable conversation storage is the next prerequisite, so process restarts or multiple Cloud Run instances cannot silently lose context.
+- A protected development endpoint at `POST /api/v1/agent/qualify` uses Vertex AI to extract structured lead details and a process-local `MockCRM` test double.
+- The Telegram transport layer validates updates and provides an outbound Bot API client.
+- Telegram webhook requests are authenticated using Telegram's secret-token header, then stored durably before returning HTTP 202. Duplicate Telegram update IDs are ignored idempotently.
+- Private-chat messages are associated with persistent conversations and stored in message history. Group-chat updates are acknowledged but not retained.
+- Conversation records include a JSON qualification-state field for the next agent integration milestone. Inbound messages are stored but are not yet sent to Gemini or answered automatically.
+- The API initializes the SQLAlchemy schema on startup when `DATABASE_URL` is configured. This `create_all` bootstrap is suitable for the hackathon MVP only; introduce versioned Alembic migrations before production schema evolution.
 - ERPNext remains the intended production CRM source of truth. The mock CRM is development-only and resets on restart.
 
 ## Engineering principles
@@ -39,7 +42,8 @@ Requirements: Python 3.12+ and pip.
     source .venv/bin/activate
     pip install -r requirements-dev.txt
     cp .env.example .env
-    # Set GOOGLE_CLOUD_PROJECT, VERTEX_AI_MODEL and AGENT_API_KEY in .env.
+    # Configure DATABASE_URL, TELEGRAM_WEBHOOK_SECRET, GOOGLE_CLOUD_PROJECT,
+    # VERTEX_AI_MODEL and AGENT_API_KEY in .env.
     uvicorn app.main:app --reload
 
 The health endpoint is available at http://localhost:8000/healthz; API documentation is at http://localhost:8000/docs.
