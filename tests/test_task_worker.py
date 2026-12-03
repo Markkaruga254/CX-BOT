@@ -115,3 +115,23 @@ async def test_worker_returns_retryable_status_when_update_is_already_claimed(mo
         )
 
     assert response.status_code == 503
+
+
+def test_oidc_verifier_rejects_unexpected_service_account(monkeypatch):
+    import app.api.tasks as task_module
+
+    monkeypatch.setattr(
+        task_module.id_token,
+        "verify_oauth2_token",
+        lambda *args, **kwargs: {
+            "email": "attacker@example.com",
+            "email_verified": True,
+        },
+    )
+
+    with pytest.raises(ValueError, match="configured task service account"):
+        task_module.verify_cloud_tasks_oidc_token(
+            "signed-token",
+            audience="https://cxbot-abc.a.run.app",
+            service_account_email="tasks@example.iam.gserviceaccount.com",
+        )
