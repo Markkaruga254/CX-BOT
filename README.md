@@ -14,6 +14,10 @@ CX-BOT connects Telegram customer and staff conversations to an agency's ERPNext
 - **Secrets:** Google Secret Manager
 - **Observability:** Cloud Logging and Monitoring
 
+## Repository status
+
+The current branch establishes the application foundation: FastAPI health endpoints, a Telegram webhook boundary, typed configuration, a minimal authenticated ERPNext REST client, Docker packaging, and CI checks. Agent orchestration, database persistence, Telegram message processing and Vertex AI tool execution are the next implementation milestones.
+
 ## Core MVP workflow
 
 1. Receive Telegram updates through a verified webhook.
@@ -35,7 +39,26 @@ CX-BOT connects Telegram customer and staff conversations to an agency's ERPNext
 
 ## Local development
 
-A complete local setup guide will be added with the application scaffold. Copy .env.example to .env and supply credentials locally; never commit .env.
+Requirements: Python 3.12+ and pip.
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+cp .env.example .env
+uvicorn app.main:app --reload
+```
+
+The health endpoint is available at `http://localhost:8000/healthz`; API documentation is at `http://localhost:8000/docs`.
+
+Run checks:
+
+```bash
+ruff check .
+pytest -q
+```
+
+The Telegram webhook intentionally returns `503` until a webhook secret is configured. Never commit `.env` or real credentials.
 
 ## Deployment
 
