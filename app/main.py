@@ -24,15 +24,23 @@ async def lifespan(application: FastAPI):
         await database.initialize()
     application.state.database = database
 
-    # MockCRM is intentionally limited to non-production development. Production
-    # orchestration will be enabled when the ERPNext adapter is configured.
-    if (
-        database is not None
-        and settings.app_env != "production"
-        and settings.telegram_bot_token is not None
-        and settings.google_cloud_project
-        and settings.vertex_ai_model
-    ):
+    if settings.telegram_agent_enabled:
+        if settings.app_env.lower() == "production":
+            raise RuntimeError(
+                "Telegram agent is disabled in production until the ERPNext-backed "
+                "CRM adapter and durable task worker are configured"
+            )
+        if (
+            database is None
+            or settings.telegram_bot_token is None
+            or not settings.google_cloud_project
+            or not settings.vertex_ai_model
+        ):
+            raise RuntimeError(
+                "TELEGRAM_AGENT_ENABLED requires DATABASE_URL, TELEGRAM_BOT_TOKEN, "
+                "GOOGLE_CLOUD_PROJECT, and VERTEX_AI_MODEL"
+            )
+
         agent = LeadQualificationAgent(
             provider=VertexQualificationProvider(settings),
             crm=MockCRM(),
@@ -51,7 +59,7 @@ async def lifespan(application: FastAPI):
 
 
 settings = get_settings()
-app = FastAPI(title=settings.app_name, version="0.4.0", lifespan=lifespan)
+app = FastAPI(title=settings.app_name, version="0.5.0", lifespan=lifespan)
 app.include_router(health_router)
 app.include_router(agent_router, prefix=settings.api_prefix)
 app.include_router(telegram_router, prefix=settings.api_prefix)
