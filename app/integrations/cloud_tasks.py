@@ -35,6 +35,7 @@ class CloudTasksQueue:
         task_name = f"{self._parent}/tasks/telegram-update-{update_id}"
         task = {
             "name": task_name,
+            "dispatch_deadline": {"seconds": 600},
             "http_request": {
                 "http_method": tasks_v2.HttpMethod.POST,
                 "url": self._target_url,
