@@ -40,6 +40,7 @@ async def lifespan(application: FastAPI):
             required = {
                 "DATABASE_URL": database,
                 "TELEGRAM_BOT_TOKEN": settings.telegram_bot_token,
+                "TELEGRAM_WEBHOOK_SECRET": settings.telegram_webhook_secret,
                 "GOOGLE_CLOUD_PROJECT": settings.google_cloud_project,
                 "VERTEX_AI_MODEL": settings.vertex_ai_model,
                 "CLOUD_TASKS_LOCATION": settings.cloud_tasks_location,
