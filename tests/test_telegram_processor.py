@@ -77,6 +77,9 @@ async def test_processor_qualifies_persists_and_sends_reply_once():
             assert len(messages) == 2
             receipt = await session.get(TelegramUpdateProcessing, "777")
             assert receipt.status == "processed"
+            from app.db.models import TelegramUpdatePayload
+
+            assert await session.get(TelegramUpdatePayload, "777") is None
             assert receipt.attempt_count == 1
             assert receipt.processed_at is not None
     finally:
