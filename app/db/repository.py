@@ -19,7 +19,7 @@ from app.integrations.telegram import TelegramUpdate
 class ConversationRepository:
     """Durable Telegram inbox and conversation state."""
 
-    PROCESSING_LEASE = timedelta(minutes=5)
+    PROCESSING_LEASE = timedelta(minutes=15)
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
