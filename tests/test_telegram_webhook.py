@@ -1,14 +1,13 @@
 import httpx
 import pytest
+from pydantic import SecretStr
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.api import telegram as telegram_api
 from app.config import Settings
 from app.db.database import Database
 from app.db.models import Message
 from app.main import app
-from pydantic import SecretStr
 
 
 PAYLOAD = {
