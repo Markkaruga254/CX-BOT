@@ -10,7 +10,7 @@ CX-BOT connects Telegram customer and staff conversations to an agency's ERPNext
 - **AI:** Vertex AI Gemini for structured lead-intake extraction and controlled agent actions
 - **CRM:** Existing ERPNext instance through its REST API
 - **Application state:** PostgreSQL on Cloud SQL
-- **Async work:** Cloud Tasks for follow-ups and retryable operations
+- **Async work:** Cloud Tasks for Telegram processing, follow-ups and retryable operations
 - **Secrets:** Google Secret Manager
 - **Observability:** Cloud Logging and Monitoring
 
@@ -20,7 +20,11 @@ CX-BOT connects Telegram customer and staff conversations to an agency's ERPNext
 - The Telegram transport layer validates updates and provides an outbound Bot API client.
 - Telegram webhook requests are authenticated using Telegram's secret-token header, then stored durably before returning HTTP 202. Duplicate Telegram update IDs are ignored idempotently.
 - Private-chat messages are associated with persistent conversations and stored in message history. Group-chat updates are acknowledged but not retained.
-- Conversation records include a JSON qualification-state field for the next agent integration milestone. Inbound messages are stored but are not yet sent to Gemini or answered automatically.
+- When `TELEGRAM_AGENT_ENABLED=true`, the webhook enqueues a deterministic Cloud Task and returns without waiting for Gemini. The task carries only the Telegram update ID; the original eligible private-chat payload is stored in PostgreSQL.
+- The internal task endpoint verifies the Cloud Tasks OIDC identity token, including its audience and expected service-account email, before processing.
+- Workers claim updates atomically. A live claim causes Cloud Tasks to retry rather than acknowledging another worker's in-flight work; failed work can be retried and abandoned work can be reclaimed after its five-minute lease expires.
+- Telegram task enqueueing is idempotent by deterministic task name. The Cloud Tasks queue's retry and rate limits must be configured in GCP.
+- The agent remains disabled by default and startup rejects enabling the current MockCRM-based agent in production. ERPNext-backed processing and production rollout controls are still required before enabling it for customers.
 - The API initializes the SQLAlchemy schema on startup when `DATABASE_URL` is configured. This `create_all` bootstrap is suitable for the hackathon MVP only; introduce versioned Alembic migrations before production schema evolution.
 - ERPNext remains the intended production CRM source of truth. The mock CRM is development-only and resets on restart.
 
@@ -42,13 +46,26 @@ Requirements: Python 3.12+ and pip.
     source .venv/bin/activate
     pip install -r requirements-dev.txt
     cp .env.example .env
-    # Configure DATABASE_URL, TELEGRAM_WEBHOOK_SECRET, GOOGLE_CLOUD_PROJECT,
-    # VERTEX_AI_MODEL and AGENT_API_KEY in .env.
+    # Configure DATABASE_URL and AGENT_API_KEY for the API.
     uvicorn app.main:app --reload
 
 The health endpoint is available at http://localhost:8000/healthz; API documentation is at http://localhost:8000/docs.
 
 Run checks with `ruff check .` and `pytest -q`. Never commit `.env` or real credentials.
+
+## Cloud Tasks deployment configuration
+
+Set the following values in the Cloud Run service only after creating the queue and service account:
+
+- `TELEGRAM_AGENT_ENABLED=true`
+- `CLOUD_TASKS_LOCATION` and `CLOUD_TASKS_QUEUE` to the queue's actual location and name
+- `TELEGRAM_TASK_TARGET_URL` to the HTTPS Cloud Run URL ending in `/internal/tasks/telegram`
+- `TELEGRAM_TASK_OIDC_AUDIENCE` to the Cloud Run service URL (normally the base service URL, without the route path)
+- `TELEGRAM_TASK_SERVICE_ACCOUNT_EMAIL` to a dedicated service account permitted to invoke the Cloud Run service
+
+Grant the Cloud Tasks service agent permission to mint tokens for that dedicated service account, and grant the task service account Cloud Run Invoker on the service. Because the Telegram webhook is public, the internal task route performs its own OIDC verification; do not remove that verification. Configure bounded queue dispatch rate and retry limits in Cloud Tasks.
+
+The Cloud Tasks location is configurable independently of the Cloud Run / Vertex AI location. Confirm the selected queue region is supported by Cloud Tasks before creating it. Do not put service-account keys in environment variables; use Google-managed service-account identity and Application Default Credentials.
 
 ## Deployment
 
