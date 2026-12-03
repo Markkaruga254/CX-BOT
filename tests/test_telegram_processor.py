@@ -1,11 +1,12 @@
 import httpx
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from app.agent.crm import MockCRM
-from app.agent.schemas import QualificationExtraction, QualificationState
+from app.agent.schemas import QualificationExtraction
 from app.agent.service import LeadQualificationAgent
 from app.agent.telegram_processor import TelegramConversationProcessor
+from app.config import Settings
 from app.db.database import Database
 from app.db.models import Conversation, Message, TelegramUpdateReceipt
 from app.integrations.telegram import TelegramClient, TelegramUpdate
@@ -39,11 +40,12 @@ async def test_processor_qualifies_persists_and_sends_reply():
         await ConversationRepository(session).record_telegram_update(update)
 
     requests = []
+
     def telegram_handler(request):
         requests.append(request)
         return httpx.Response(200, json={
             "ok": True,
-            "result": {"message_id": 901, "chat": {"id": 88}, "text": "What is your timeline?"},
+            "result": {"message_id": 901, "chat": {"id": 88}, "text": "What is your name?"},
         })
 
     client = TelegramClient("test-token", transport=httpx.MockTransport(telegram_handler))
@@ -52,13 +54,13 @@ async def test_processor_qualifies_persists_and_sends_reply():
 
     try:
         reply = await processor.process(update)
-        assert reply == "When are you hoping to get started?"
+        assert reply == "What name or phone number should our team use to reach you?"
         assert len(requests) == 1
         assert requests[0].url.path.endswith("/sendMessage")
         async with database.sessions() as session:
             conversation = await session.scalar(select(Conversation))
             assert conversation.qualification_state["service_interest"] == "social media marketing"
-            messages = (await session.scalars(select(Message).order_by(Message.direction))).all()
+            messages = (await session.scalars(select(Message))).all()
             assert len(messages) == 2
             receipt = await session.get(TelegramUpdateReceipt, "777")
             assert receipt.status == "processed"
