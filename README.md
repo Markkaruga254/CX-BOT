@@ -49,7 +49,9 @@ Requirements: Python 3.12+ and pip.
     # Configure DATABASE_URL and AGENT_API_KEY for the API.
     uvicorn app.main:app --reload
 
-The health endpoint is available at http://localhost:8000/healthz; API documentation is at http://localhost:8000/docs.
+The health endpoint is available at http://localhost:8000/health; API documentation is at http://localhost:8000/docs. The readiness endpoint is at http://localhost:8000/ready.
+
+Cloud Run reserves some URL paths ending in `z`, including `/healthz`; use the non-`z` routes above for external health checks.
 
 Run checks with `ruff check .` and `pytest -q`. Never commit `.env` or real credentials.
 
