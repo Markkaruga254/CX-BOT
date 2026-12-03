@@ -7,7 +7,7 @@ from pydantic import SecretStr
 from app.api.telegram import router as telegram_router
 from app.config import Settings
 from app.db.database import Database
-from app.db.models import TelegramUpdateProcessing
+from app.db.models import TelegramUpdatePayload, TelegramUpdateProcessing
 
 
 class FakeTaskQueue:
@@ -74,6 +74,7 @@ async def test_telegram_webhook_persists_and_enqueues_without_waiting_for_agent(
         async with database.sessions() as session:
             state = await session.get(TelegramUpdateProcessing, "987")
             assert state.status == "pending"
-            assert state.payload["message"]["text"] == "I need help with marketing"
+            stored_payload = await session.get(TelegramUpdatePayload, "987")
+            assert stored_payload.payload["message"]["text"] == "I need help with marketing"
     finally:
         await database.close()
