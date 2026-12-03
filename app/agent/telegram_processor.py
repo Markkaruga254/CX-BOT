@@ -25,7 +25,10 @@ class TelegramConversationProcessor:
 
     async def process_update(self, update_id: str) -> str | None:
         async with self._database.sessions() as session:
-            payload = await ConversationRepository(session).get_update_payload(update_id)
+            repository = ConversationRepository(session)
+            if await repository.is_update_processed(update_id):
+                return None
+            payload = await repository.get_update_payload(update_id)
         if payload is None:
             raise LookupError(f"Persisted Telegram update {update_id} was not found")
         return await self._process(TelegramUpdate.model_validate(payload))
