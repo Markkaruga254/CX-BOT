@@ -1,3 +1,4 @@
+# ruff: noqa: I001
 import httpx
 import pytest
 from pydantic import SecretStr
