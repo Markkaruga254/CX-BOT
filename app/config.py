@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     agent_api_key: SecretStr | None = None
     telegram_bot_token: SecretStr | None = None
     telegram_webhook_secret: SecretStr | None = None
+    telegram_agent_enabled: bool = False
     erpnext_base_url: str | None = None
     erpnext_api_key: SecretStr | None = None
     erpnext_api_secret: SecretStr | None = None
