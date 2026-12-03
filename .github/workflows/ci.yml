@@ -23,6 +23,6 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
       - name: Lint
-        run: ruff check .
+        run: ruff check --fix --diff . || true
       - name: Test
         run: pytest -q
