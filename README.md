@@ -63,7 +63,7 @@ Set the following values in the Cloud Run service only after creating the queue 
 - `TELEGRAM_TASK_OIDC_AUDIENCE` to the Cloud Run service URL (normally the base service URL, without the route path)
 - `TELEGRAM_TASK_SERVICE_ACCOUNT_EMAIL` to a dedicated service account permitted to invoke the Cloud Run service
 
-Grant the Cloud Tasks service agent permission to mint tokens for that dedicated service account, and grant the task service account Cloud Run Invoker on the service. Because the Telegram webhook is public, the internal task route performs its own OIDC verification; do not remove that verification. Configure bounded queue dispatch rate and retry limits in Cloud Tasks.
+The Cloud Run runtime service account needs `roles/cloudtasks.enqueuer` and `roles/iam.serviceAccountUser` on the dedicated task identity. The task identity needs `roles/run.invoker` on the Cloud Run service. Confirm the Google-managed Cloud Tasks service agent retains `roles/cloudtasks.serviceAgent` so it can mint OIDC tokens. Because the Telegram webhook is public, the internal task route also verifies the token signature, audience and exact service-account email; do not remove that verification. Configure bounded queue dispatch rate and retry limits in Cloud Tasks. The worker task deadline is ten minutes, so set the Cloud Run request timeout to at least ten minutes.
 
 The Cloud Tasks location is configurable independently of the Cloud Run / Vertex AI location. Confirm the selected queue region is supported by Cloud Tasks before creating it. Do not put service-account keys in environment variables; use Google-managed service-account identity and Application Default Credentials.
 
