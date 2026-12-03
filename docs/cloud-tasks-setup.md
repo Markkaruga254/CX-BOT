@@ -96,6 +96,7 @@ Set the non-secret task configuration on the staging service:
 ```bash
 gcloud run services update "$SERVICE_NAME" \
   --region="$RUN_REGION" \
+  --timeout=600 \
   --update-env-vars="TELEGRAM_AGENT_ENABLED=true,CLOUD_TASKS_LOCATION=$TASKS_LOCATION,CLOUD_TASKS_QUEUE=$QUEUE_NAME,TELEGRAM_TASK_TARGET_URL=$SERVICE_URL/internal/tasks/telegram,TELEGRAM_TASK_SERVICE_ACCOUNT_EMAIL=$TASK_INVOKER_EMAIL,TELEGRAM_TASK_OIDC_AUDIENCE=$SERVICE_URL"
 ```
 
