@@ -6,7 +6,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Conversation, Message, TelegramUpdateReceipt
+from app.db.models import (\n    Conversation,\n    Message,\n    TelegramUpdateProcessing,\n    TelegramUpdateReceipt,\n)
 from app.integrations.telegram import TelegramUpdate
 
 
@@ -119,15 +119,17 @@ class ConversationRepository:
         return True
 
     async def is_update_processed(self, update_id: str) -> bool:
-        receipt = await self._session.get(TelegramUpdateReceipt, update_id)
-        return bool(receipt and receipt.status == "processed")
+        state = await self._session.get(TelegramUpdateProcessing, update_id)
+        return state is not None and state.status == "processed"
 
     async def mark_update_processed(self, update_id: str, *, commit: bool = True) -> None:
-        receipt = await self._session.get(TelegramUpdateReceipt, update_id)
-        if receipt is not None:
-            receipt.status = "processed"
-            if commit:
-                await self._session.commit()
+        state = await self._session.get(TelegramUpdateProcessing, update_id)
+        if state is None:
+            self._session.add(TelegramUpdateProcessing(update_id=update_id, status="processed"))
+        else:
+            state.status = "processed"
+        if commit:
+            await self._session.commit()
 
     async def get_telegram_conversation(self, chat_id: str) -> Conversation | None:
         result = await self._session.execute(
