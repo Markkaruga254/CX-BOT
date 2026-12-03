@@ -3,10 +3,11 @@ from typing import Annotated
 from fastapi import APIRouter, Header, HTTPException, Request, status
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2 import id_token
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field
 
-from app.config import get_settings
 from app.agent.telegram_processor import UpdateAlreadyProcessing
+from app.config import get_settings
+
 
 router = APIRouter(tags=["internal-tasks"])
 
