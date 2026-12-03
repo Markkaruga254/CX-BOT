@@ -63,12 +63,13 @@ class TelegramUpdateReceipt(Base):
 
 
 class TelegramUpdateProcessing(Base):
-    """Durable processing lease and retry state for one Telegram update."""
+    """Durable task payload, processing lease and retry state for one Telegram update."""
 
     __tablename__ = "telegram_update_processing"
 
     update_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     attempt_count: Mapped[int] = mapped_column(default=0, nullable=False)
     claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
