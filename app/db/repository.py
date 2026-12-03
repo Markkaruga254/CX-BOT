@@ -64,6 +64,7 @@ class ConversationRepository:
             TelegramUpdateProcessing(
                 update_id=str(update.update_id),
                 status="pending" if eligible else "processed",
+                payload=update.model_dump(mode="json", by_alias=True) if eligible else {},
                 processed_at=None if eligible else datetime.now(UTC),
             )
         )
@@ -139,6 +140,14 @@ class ConversationRepository:
     async def is_update_processed(self, update_id: str) -> bool:
         state = await self._session.get(TelegramUpdateProcessing, update_id)
         return state is not None and state.status == "processed"
+
+    async def get_update_status(self, update_id: str) -> str | None:
+        state = await self._session.get(TelegramUpdateProcessing, update_id)
+        return state.status if state is not None else None
+
+    async def get_update_payload(self, update_id: str) -> dict | None:
+        state = await self._session.get(TelegramUpdateProcessing, update_id)
+        return state.payload if state is not None and state.payload else None
 
     async def claim_update(self, update_id: str) -> bool:
         """Atomically claim pending/failed work, or reclaim an expired processing lease."""
