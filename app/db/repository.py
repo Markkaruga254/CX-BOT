@@ -149,7 +149,7 @@ class ConversationRepository:
             .where(
                 TelegramUpdateProcessing.update_id == update_id,
                 or_(
-                    TelegramUpdateProcessing.status.in_([ "pending", "failed" ]),
+                    TelegramUpdateProcessing.status.in_(["pending", "failed"]),
                     (
                         (TelegramUpdateProcessing.status == "processing")
                         & (TelegramUpdateProcessing.claimed_at < stale_before)
