@@ -22,8 +22,8 @@ CX-BOT connects Telegram customer and staff conversations to an agency's ERPNext
 - Private-chat messages are associated with persistent conversations and stored in message history. Group-chat updates are acknowledged but not retained.
 - When `TELEGRAM_AGENT_ENABLED=true`, the webhook enqueues a deterministic Cloud Task and returns without waiting for Gemini. The task carries only the Telegram update ID; the original eligible private-chat payload is stored in PostgreSQL.
 - The internal task endpoint verifies the Cloud Tasks OIDC identity token, including its audience and expected service-account email, before processing.
-- Workers claim updates atomically. A live claim causes Cloud Tasks to retry rather than acknowledging another worker's in-flight work; failed work can be retried and abandoned work can be reclaimed after its five-minute lease expires.
-- Telegram task enqueueing is idempotent by deterministic task name. The Cloud Tasks queue's retry and rate limits must be configured in GCP.
+- Workers claim updates atomically. A live claim causes Cloud Tasks to retry rather than acknowledging another worker's in-flight work; failed work can be retried and abandoned work can be reclaimed after its fifteen-minute lease expires.
+- Telegram task enqueueing is idempotent by deterministic task name. The Cloud Tasks queue's retry and rate limits must be configured in GCP. Each task has a ten-minute dispatch deadline; set the Cloud Run request timeout to at least ten minutes so the worker can complete or fail cleanly.
 - The agent remains disabled by default and startup rejects enabling the current MockCRM-based agent in production. ERPNext-backed processing and production rollout controls are still required before enabling it for customers.
 - The API initializes the SQLAlchemy schema on startup when `DATABASE_URL` is configured. This `create_all` bootstrap is suitable for the hackathon MVP only; introduce versioned Alembic migrations before production schema evolution.
 - ERPNext remains the intended production CRM source of truth. The mock CRM is development-only and resets on restart.
