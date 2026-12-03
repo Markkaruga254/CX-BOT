@@ -6,7 +6,12 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import (\n    Conversation,\n    Message,\n    TelegramUpdateProcessing,\n    TelegramUpdateReceipt,\n)
+from app.db.models import (
+    Conversation,
+    Message,
+    TelegramUpdateProcessing,
+    TelegramUpdateReceipt,
+)
 from app.integrations.telegram import TelegramUpdate
 
 
