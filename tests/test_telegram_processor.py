@@ -7,7 +7,7 @@ from app.agent.schemas import QualificationExtraction
 from app.agent.service import LeadQualificationAgent
 from app.agent.telegram_processor import TelegramConversationProcessor
 from app.db.database import Database
-from app.db.models import Conversation, Message, TelegramUpdateProcessing
+from app.db.models import Conversation, Message, TelegramUpdatePayload, TelegramUpdateProcessing
 from app.db.repository import ConversationRepository
 from app.integrations.telegram import TelegramClient, TelegramUpdate
 
@@ -77,8 +77,6 @@ async def test_processor_qualifies_persists_and_sends_reply_once():
             assert len(messages) == 2
             receipt = await session.get(TelegramUpdateProcessing, "777")
             assert receipt.status == "processed"
-            from app.db.models import TelegramUpdatePayload
-
             assert await session.get(TelegramUpdatePayload, "777") is None
             assert receipt.attempt_count == 1
             assert receipt.processed_at is not None
