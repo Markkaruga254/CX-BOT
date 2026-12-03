@@ -1,7 +1,7 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +17,8 @@ from app.integrations.telegram import TelegramUpdate
 
 class ConversationRepository:
     """Durable Telegram inbox and conversation state."""
+
+    PROCESSING_LEASE = timedelta(minutes=5)
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -51,8 +53,21 @@ class ConversationRepository:
             return False
 
         message = update.message
+        eligible = (
+            message is not None
+            and message.chat.type == "private"
+            and message.from_user is not None
+            and not message.from_user.is_bot
+            and bool(message.text and message.text.strip())
+        )
+        self._session.add(
+            TelegramUpdateProcessing(
+                update_id=str(update.update_id),
+                status="pending" if eligible else "processed",
+                processed_at=None if eligible else datetime.now(UTC),
+            )
+        )
         if message is None or message.chat.type != "private":
-            await self.mark_update_processed(str(update.update_id), commit=False)
             await self._session.commit()
             return True
 
@@ -118,8 +133,6 @@ class ConversationRepository:
                     sent_at=datetime.fromtimestamp(message.date, tz=UTC),
                 )
             )
-        if not message.text or not message.text.strip():
-            await self.mark_update_processed(str(update.update_id), commit=False)
         await self._session.commit()
         return True
 
@@ -127,12 +140,59 @@ class ConversationRepository:
         state = await self._session.get(TelegramUpdateProcessing, update_id)
         return state is not None and state.status == "processed"
 
+    async def claim_update(self, update_id: str) -> bool:
+        """Atomically claim pending/failed work, or reclaim an expired processing lease."""
+        now = datetime.now(UTC)
+        stale_before = now - self.PROCESSING_LEASE
+        statement = (
+            update(TelegramUpdateProcessing)
+            .where(
+                TelegramUpdateProcessing.update_id == update_id,
+                or_(
+                    TelegramUpdateProcessing.status.in_([ "pending", "failed" ]),
+                    (
+                        (TelegramUpdateProcessing.status == "processing")
+                        & (TelegramUpdateProcessing.claimed_at < stale_before)
+                    ),
+                ),
+            )
+            .values(
+                status="processing",
+                claimed_at=now,
+                attempt_count=TelegramUpdateProcessing.attempt_count + 1,
+                last_error=None,
+            )
+        )
+        result = await self._session.execute(statement)
+        await self._session.commit()
+        return result.rowcount == 1
+
+    async def mark_update_failed(self, update_id: str, error: str) -> None:
+        await self._session.execute(
+            update(TelegramUpdateProcessing)
+            .where(
+                TelegramUpdateProcessing.update_id == update_id,
+                TelegramUpdateProcessing.status == "processing",
+            )
+            .values(status="failed", last_error=error[:1000], claimed_at=None)
+        )
+        await self._session.commit()
+
     async def mark_update_processed(self, update_id: str, *, commit: bool = True) -> None:
         state = await self._session.get(TelegramUpdateProcessing, update_id)
         if state is None:
-            self._session.add(TelegramUpdateProcessing(update_id=update_id, status="processed"))
+            self._session.add(
+                TelegramUpdateProcessing(
+                    update_id=update_id,
+                    status="processed",
+                    processed_at=datetime.now(UTC),
+                )
+            )
         else:
             state.status = "processed"
+            state.processed_at = datetime.now(UTC)
+            state.claimed_at = None
+            state.last_error = None
         if commit:
             await self._session.commit()
 
