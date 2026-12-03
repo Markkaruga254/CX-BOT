@@ -23,7 +23,10 @@ async def receive_telegram_update(
     if not x_telegram_bot_api_secret_token or not secrets.compare_digest(
         x_telegram_bot_api_secret_token, expected
     ):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid webhook token")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid webhook token",
+        )
 
     # The agent pipeline will be connected here. Parse now to reject malformed JSON early.
     await request.json()
