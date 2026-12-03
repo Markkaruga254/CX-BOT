@@ -5,7 +5,7 @@ from app.main import app
 
 def test_health_endpoint_returns_ok() -> None:
     with TestClient(app) as client:
-        response = client.get("/healthz")
+        response = client.get("/health")
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
@@ -13,7 +13,7 @@ def test_health_endpoint_returns_ok() -> None:
 
 def test_readiness_endpoint_returns_ready() -> None:
     with TestClient(app) as client:
-        response = client.get("/readyz")
+        response = client.get("/ready")
 
     assert response.status_code == 200
     assert response.json() == {"status": "ready"}
