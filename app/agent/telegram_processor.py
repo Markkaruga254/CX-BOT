@@ -36,16 +36,21 @@ class TelegramConversationProcessor:
             repository = ConversationRepository(session)
             if not await repository.claim_update(update_id):
                 return None
-            conversation = await repository.get_telegram_conversation(str(message.chat.id))
-            if conversation is None:
-                await repository.mark_update_failed(update_id, "Persisted conversation not found")
-                raise LookupError("Persisted Telegram conversation was not found")
-            previous = (
-                QualificationExtraction.model_validate(conversation.qualification_state)
-                if conversation.qualification_state
-                else None
-            )
-            conversation_id = conversation.id
+            try:
+                conversation = await repository.get_telegram_conversation(str(message.chat.id))
+                if conversation is None:
+                    raise LookupError("Persisted Telegram conversation was not found")
+                previous = (
+                    QualificationExtraction.model_validate(conversation.qualification_state)
+                    if conversation.qualification_state
+                    else None
+                )
+                conversation_id = conversation.id
+            except Exception as exc:
+                await repository.mark_update_failed(
+                    update_id, f"{type(exc).__name__}: {exc}"
+                )
+                raise
 
         try:
             result = await self._agent.handle(
