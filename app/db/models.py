@@ -63,7 +63,7 @@ class TelegramUpdateReceipt(Base):
 
 
 class TelegramUpdateProcessing(Base):
-    """Durable processing lease and retry state for one Telegram update."""
+    """Processing lease and retry state for one Telegram update."""
 
     __tablename__ = "telegram_update_processing"
 
@@ -73,3 +73,12 @@ class TelegramUpdateProcessing(Base):
     claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(Text)
+
+
+class TelegramUpdatePayload(Base):
+    """Persisted private-chat update body needed by the asynchronous worker."""
+
+    __tablename__ = "telegram_update_payloads"
+
+    update_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)

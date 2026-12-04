@@ -23,9 +23,9 @@ CX-BOT connects Telegram customer and staff conversations to an agency's ERPNext
 - Telegram webhook requests are authenticated using Telegram's secret-token header, then stored durably before returning HTTP 202. Duplicate Telegram update IDs are ignored idempotently.
 - Private-chat messages are associated with persistent conversations and stored in message history. Group-chat updates are acknowledged but not retained.
 - Conversation records include a JSON qualification-state field for the next agent integration milestone. Inbound messages are stored but automated customer replies remain disabled in the current staging deployment.
-- The codebase includes Cloud Tasks-backed asynchronous processing and an internal worker with OIDC validation. These paths are not provisioned or active in the current webhook-only deployment.
+- Telegram processing now has a Cloud Tasks-backed worker with OIDC validation, durable update claims, and retry handling. When explicitly enabled in staging, the worker uses Vertex AI for qualification and the ERPNext-backed CRM adapter for qualified Leads. The queue and worker IAM are not provisioned in the current webhook-only deployment.
 - The API initializes the SQLAlchemy schema on startup when `DATABASE_URL` is configured. This `create_all` bootstrap is suitable for the hackathon MVP only; introduce versioned Alembic migrations before production schema evolution.
-- ERPNext remains the intended production CRM source of truth. The mock CRM is development-only and resets on restart.
+- ERPNext is the CRM system of record for Telegram qualification when the worker is enabled. The protected `/api/v1/agent/qualify` development endpoint still uses a process-local MockCRM test double and is not the Telegram CRM path.
 
 ## Engineering principles
 
@@ -73,6 +73,6 @@ The active webhook-only staging deployment uses:
 
 The current service URL, revision, exact runtime settings, verification evidence, security notes and safe rollout sequence are maintained in [docs/STAGING_DEPLOYMENT.md](docs/STAGING_DEPLOYMENT.md).
 
-**Important:** `TELEGRAM_AGENT_ENABLED=false` must remain in place. Cloud Tasks, Vertex AI processing, ERPNext writes and automated customer replies are not enabled in the current deployment. Do not treat the presence of those integrations in the repository as evidence that the corresponding cloud resources or runtime permissions have been provisioned.
+**Important:** `TELEGRAM_AGENT_ENABLED=false` must remain in place until the staging queue, OIDC service account, runtime IAM, Vertex AI access, and ERPNext secrets are verified. Cloud Tasks processing, Vertex AI qualification, ERPNext writes and automated customer replies are not enabled in the current deployment. Do not treat the presence of those integrations in the repository as evidence that the corresponding cloud resources or runtime permissions have been provisioned. Follow [the Cloud Tasks setup guide](docs/cloud-tasks-setup.md) for the staging prerequisites.
 
 The previous 3 December handoff snapshot refers to the old project `gdp-event-2igbn5`; it is historical and must not be used for new deployment commands or credential lookups.

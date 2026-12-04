@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import (
     Conversation,
     Message,
+    TelegramUpdatePayload,
     TelegramUpdateProcessing,
     TelegramUpdateReceipt,
 )
@@ -18,7 +19,7 @@ from app.integrations.telegram import TelegramUpdate
 class ConversationRepository:
     """Durable Telegram inbox and conversation state."""
 
-    PROCESSING_LEASE = timedelta(minutes=5)
+    PROCESSING_LEASE = timedelta(minutes=15)
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -67,6 +68,13 @@ class ConversationRepository:
                 processed_at=None if eligible else datetime.now(UTC),
             )
         )
+        if eligible:
+            self._session.add(
+                TelegramUpdatePayload(
+                    update_id=str(update.update_id),
+                    payload=update.model_dump(mode="json", by_alias=True),
+                )
+            )
         if message is None or message.chat.type != "private":
             await self._session.commit()
             return True
@@ -140,6 +148,17 @@ class ConversationRepository:
         state = await self._session.get(TelegramUpdateProcessing, update_id)
         return state is not None and state.status == "processed"
 
+    async def get_update_status(self, update_id: str) -> str | None:
+        state = await self._session.get(TelegramUpdateProcessing, update_id)
+        return state.status if state is not None else None
+
+    async def get_update_payload(self, update_id: str) -> dict | None:
+        return await self._session.scalar(
+            select(TelegramUpdatePayload.payload).where(
+                TelegramUpdatePayload.update_id == update_id
+            )
+        )
+
     async def claim_update(self, update_id: str) -> bool:
         """Atomically claim pending/failed work, or reclaim an expired processing lease."""
         now = datetime.now(UTC)
@@ -193,6 +212,9 @@ class ConversationRepository:
             state.processed_at = datetime.now(UTC)
             state.claimed_at = None
             state.last_error = None
+        payload = await self._session.get(TelegramUpdatePayload, update_id)
+        if payload is not None:
+            await self._session.delete(payload)
         if commit:
             await self._session.commit()
 
