@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import (
     ApprovalRequest,
     AuditEvent,
+    Conversation,
     FollowUp,
     Lead,
     Opportunity,
@@ -82,6 +83,20 @@ class ApprovalService:
             )
         if request.status != "pending":
             raise ApprovalError(f"Approval request is already {request.status}")
+
+        snapshot_timestamp = request.payload.get("conversation_updated_at")
+        if snapshot_timestamp and request.conversation_id:
+            conversation = await self._session.get(Conversation, request.conversation_id)
+            if conversation is None or self._timestamp(conversation.updated_at) != snapshot_timestamp:
+                request.status = "stale"
+                request.updated_at = datetime.now(UTC)
+                if request.reply_draft_id:
+                    draft = await self._session.get(ReplyDraft, request.reply_draft_id)
+                    if draft is not None:
+                        draft.status = "stale"
+                        draft.updated_at = datetime.now(UTC)
+                await self._session.commit()
+                raise ApprovalError("Conversation changed; this proposal must be reviewed again")
 
         expected_hash = self._hash_payload(request.payload)
         if expected_hash != request.payload_hash:
@@ -393,6 +408,12 @@ class ApprovalService:
             payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
         ).encode("utf-8")
         return hashlib.sha256(canonical).hexdigest()
+
+    @staticmethod
+    def _timestamp(value: datetime) -> str:
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=UTC)
+        return value.isoformat()
 
     @staticmethod
     def _parse_datetime(value: str | datetime | None) -> datetime | None:
