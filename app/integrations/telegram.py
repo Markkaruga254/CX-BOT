@@ -26,9 +26,19 @@ class TelegramMessage(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="ignore")
 
 
+class TelegramCallbackQuery(BaseModel):
+    id: str
+    from_user: TelegramUser = Field(alias="from")
+    message: TelegramMessage | None = None
+    data: str | None = None
+
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+
 class TelegramUpdate(BaseModel):
     update_id: int
     message: TelegramMessage | None = None
+    callback_query: TelegramCallbackQuery | None = None
 
     model_config = ConfigDict(extra="ignore")
 
@@ -53,6 +63,28 @@ class TelegramClient:
         self._timeout = timeout
         self._transport = transport
 
+    async def answer_callback_query(
+        self, callback_query_id: str, *, text: str | None = None, show_alert: bool = False
+    ) -> bool:
+        payload: dict[str, Any] = {
+            "callback_query_id": callback_query_id,
+            "show_alert": show_alert,
+        }
+        if text:
+            payload["text"] = text
+        async with httpx.AsyncClient(
+            timeout=self._timeout, transport=self._transport
+        ) as client:
+            response = await client.post(
+                f"{self._base_url}/answerCallbackQuery", json=payload
+            )
+            response.raise_for_status()
+            result = response.json()
+        if not result.get("ok"):
+            description = result.get("description", "Unknown Telegram API error")
+            raise TelegramAPIError(description)
+        return bool(result.get("result"))
+
     async def delete_message(self, chat_id: int, message_id: int) -> bool:
         async with httpx.AsyncClient(
             timeout=self._timeout, transport=self._transport
@@ -68,15 +100,20 @@ class TelegramClient:
             raise TelegramAPIError(description)
         return bool(payload.get("result"))
 
-    async def send_message(self, chat_id: int, text: str) -> dict[str, Any]:
+    async def send_message(
+        self, chat_id: int, text: str, *, reply_markup: dict | None = None
+    ) -> dict[str, Any]:
         if not text.strip():
             raise ValueError("Telegram message cannot be empty")
+        payload = {"chat_id": chat_id, "text": text}
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
         async with httpx.AsyncClient(
             timeout=self._timeout, transport=self._transport
         ) as client:
             response = await client.post(
                 f"{self._base_url}/sendMessage",
-                json={"chat_id": chat_id, "text": text},
+                json=payload,
             )
             response.raise_for_status()
             payload = response.json()
