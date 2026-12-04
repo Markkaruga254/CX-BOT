@@ -75,6 +75,14 @@ The synthetic test update ID was `1796375535`. A separate real Telegram message 
 
 The `/health` and `/ready` routes currently return static responses; they are not database health checks. Database persistence was verified separately by submitting an authenticated update and querying Supabase.
 
+## Source code versus deployed revision
+
+- Deployed Cloud Run revision remains `cxbot-staging-00002-zr4`, built from repository revision `83d7459`.
+- Current `main` includes the unified Telegram worker and ERPNext CRM integration at merge commit `1c6f4a8`.
+- The new source has passed CI, including the Telegram worker and ERPNext adapter tests, but has not yet been deployed to Cloud Run.
+- The code requires a Cloud Tasks queue, dedicated OIDC invoker identity, runtime IAM, Vertex AI access, and ERPNext API secrets before the Telegram agent can start.
+- Deploy the new code first with `TELEGRAM_AGENT_ENABLED=false`; do not activate the worker as part of a code-only deployment.
+
 ## Deliberately not enabled
 
 This deployment is **not** the autonomous agent rollout.
@@ -86,7 +94,7 @@ This deployment is **not** the autonomous agent rollout.
 - No automated Telegram replies or CRM writes are enabled.
 - The worker route is not configured for active processing and should not be invoked as a live worker.
 
-The code contains Cloud Tasks and agent integration paths because this revision is on the existing feature branch/PR stack. Their presence in source does not mean the services are provisioned or active.
+The current `main` branch now includes the unified Cloud Tasks worker and ERPNext-backed CRM integration (merged commit `1c6f4a8`). That code has **not** been deployed to this Cloud Run revision yet. The running service remains the webhook-only revision listed above. The presence of integrations in source does not mean the queue, IAM, secrets, or runtime feature flag are provisioned or active.
 
 ## Database and security notes
 
@@ -106,13 +114,14 @@ The webhook-only path uses the existing Supabase PostgreSQL database through the
 
 ## Safe next steps
 
-1. Keep the webhook-only baseline running and keep the agent disabled.
-2. Review and resolve the Supabase RLS/access-policy question.
-3. Review the open PR dependency chains before merging: #6 → #7 → #10 and #8 → #9; PR #2 is the separate qualification-agent branch.
-4. Complete retry-safe outbound delivery (transactional outbox/reconciliation) before enabling automated replies.
-5. Verify ERPNext schema, company, linked records and permissions without live writes; only then test approved test records.
-6. Provision Cloud Tasks and its dedicated invoker identity in the new GCP project only as part of a reviewed worker rollout.
-7. Enable Gemini/agent processing only after end-to-end tests and explicit team approval.
+1. Keep the webhook-only baseline running and keep the agent disabled until the new revision is deployed and configured.
+2. Review and resolve the Supabase RLS/access-policy question separately; do not enable RLS blindly.
+3. The Telegram orchestration and ERPNext schema work has been integrated into `main`; CI passed on the unified staging integration PR.
+4. Provision the Cloud Tasks queue and dedicated OIDC invoker identity in `gdp-event-avzbbp`, then grant only the documented runtime/task roles.
+5. Add the ERPNext API key and secret to the new project's Secret Manager and grant the runtime service account access to those two secrets. Do not put credentials in GitHub or chat.
+6. Deploy the merged code to `cxbot-staging` with `TELEGRAM_AGENT_ENABLED=false`, preserving the current webhook behavior.
+7. Run controlled staging tests with a synthetic Telegram conversation: missing qualification fields must not create a Lead; a qualified conversation must create one Lead; retries must not create duplicates.
+8. Keep production activation separate. Complete outbound delivery reconciliation before considering autonomous replies for real customers.
 
 ## Rollback and operational caution
 
