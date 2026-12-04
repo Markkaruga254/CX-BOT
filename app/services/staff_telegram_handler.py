@@ -15,6 +15,7 @@ from app.db.models import (
     Opportunity,
     ReplyDraft,
     Conversation,
+    ConversationAssignmentEvent,
     Message,
     StaffMember,
     StaffTeamMembership,
@@ -71,6 +72,16 @@ class StaffTelegramHandler:
                     if len(parts) != 2:
                         return "Usage: /conversation <conversation-id>"
                     return await self._conversation_detail(session, staff, parts[1])
+                if command == "/assign-conversation":
+                    if staff.role != "admin" and not staff.role.endswith("_manager"):
+                        raise StaffAuthorizationError(
+                            "Only an admin or team manager can assign conversations."
+                        )
+                    if len(parts) != 3:
+                        return "Usage: /assign-conversation <conversation-id> <staff-id>"
+                    return await self._assign_conversation(
+                        session, staff, parts[1], parts[2]
+                    )
                 if command == "/inbox":
                     return await self._inbox(session, staff.role)
                 if command == "/leads":
@@ -277,6 +288,77 @@ class StaffTelegramHandler:
             direction = "Customer" if item.direction == "inbound" else "CX-BOT"
             lines.append(f"{direction}: {self._preview(item.text or '[empty]', 300)}")
         return "\n".join(lines)[:3800]
+
+    async def _assign_conversation(
+        self, session, actor, conversation_prefix: str, staff_prefix: str
+    ) -> str:
+        if not re.fullmatch(r"[0-9a-fA-F-]{8,36}", conversation_prefix):
+            raise ValueError("Conversation ID must be at least 8 hexadecimal characters.")
+        matches = (
+            await session.scalars(
+                select(Conversation).where(
+                    Conversation.id.like(f"{conversation_prefix}%")
+                )
+            )
+        ).all()
+        if not matches:
+            raise LookupError("Conversation was not found.")
+        if len(matches) > 1:
+            raise ValueError("Conversation ID prefix is ambiguous; use more characters.")
+        conversation = matches[0]
+        visible_staff_ids = await self._visible_staff_ids(session, actor)
+        if (
+            visible_staff_ids is not None
+            and conversation.assigned_to_staff_id is not None
+            and conversation.assigned_to_staff_id not in visible_staff_ids
+        ):
+            raise LookupError("Conversation was not found in your team's workload.")
+        if not re.fullmatch(r"[0-9a-fA-F-]{8,36}", staff_prefix):
+            raise ValueError("Staff ID must be at least 8 hexadecimal characters.")
+        targets = (
+            await session.scalars(
+                select(StaffMember).where(StaffMember.id.like(f"{staff_prefix}%"))
+            )
+        ).all()
+        if not targets:
+            raise LookupError("Staff member was not found.")
+        if len(targets) > 1:
+            raise ValueError("Staff ID prefix is ambiguous; use more characters.")
+        target = targets[0]
+        if not target.is_active:
+            raise ValueError("Choose an active staff member.")
+        if visible_staff_ids is not None and target.id not in visible_staff_ids:
+            raise StaffAuthorizationError(
+                "You can assign conversations only to members of your own team."
+            )
+        previous_staff_id = conversation.assigned_to_staff_id
+        if previous_staff_id == target.id:
+            return "That conversation is already assigned to this staff member."
+        conversation.assigned_to_staff_id = target.id
+        session.add(
+            ConversationAssignmentEvent(
+                id=str(uuid4()),
+                conversation_id=conversation.id,
+                from_staff_id=previous_staff_id,
+                to_staff_id=target.id,
+                changed_by_staff_id=actor.id,
+                reason="staff_portal_assignment",
+            )
+        )
+        session.add(
+            AuditEvent(
+                id=str(uuid4()),
+                actor_type="staff",
+                actor_staff_id=actor.id,
+                action="conversation.assigned",
+                entity_type="conversation",
+                entity_id=conversation.id,
+                before_state={"assigned_to_staff_id": previous_staff_id},
+                after_state={"assigned_to_staff_id": target.id},
+            )
+        )
+        await session.commit()
+        return f"Conversation {conversation.id[:8]} assigned to {target.display_name}."
 
     async def _inbox(self, session, role: str) -> str:
         actions = ApprovalService.ROLE_ACTIONS.get(role, set())
@@ -810,6 +892,7 @@ class StaffTelegramHandler:
             "/dashboard — view your assigned workload\n"
             "/customers — list assigned customer conversations\n"
             "/conversation <id> — inspect recent messages for an assigned conversation\n"
+            "/assign-conversation <conversation-id> <staff-id> — assign within your team\n"
             "/inbox — list approvals assigned to your role\n"
             "/approve <id> — approve a CRM action or customer reply\n"
             "/reject <id> <reason> — reject with an audit reason\n"
