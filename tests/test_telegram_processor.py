@@ -288,3 +288,74 @@ async def test_new_customer_turn_marks_previous_reply_draft_stale():
             assert [item.status for item in approvals] == ["stale", "pending"]
     finally:
         await database.close()
+
+
+@pytest.mark.asyncio
+async def test_provisioned_staff_uses_telegram_inbox_without_customer_conversation():
+    from uuid import uuid4
+
+    from app.db.models import StaffMember
+
+    database = Database("sqlite+aiosqlite:///:memory:")
+    await database.initialize()
+    staff_update = TelegramUpdate.model_validate(
+        {
+            "update_id": 9901,
+            "message": {
+                "message_id": 91,
+                "date": 1796256000,
+                "from": {"id": 990, "first_name": "PBM Staff"},
+                "chat": {"id": 990, "type": "private"},
+                "text": "/inbox",
+            },
+        }
+    )
+    requests = []
+
+    def telegram_handler(request):
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "ok": True,
+                "result": {
+                    "message_id": 902,
+                    "chat": {"id": 990},
+                    "text": "Your approval inbox is clear.",
+                },
+            },
+        )
+
+    client = TelegramClient(
+        "test-token", transport=httpx.MockTransport(telegram_handler)
+    )
+    async with database.sessions() as session:
+        session.add(
+            StaffMember(
+                id=str(uuid4()),
+                telegram_user_id=990,
+                display_name="PBM Staff",
+                role="sales",
+                is_active=True,
+            )
+        )
+        await session.commit()
+        await ConversationRepository(session).record_telegram_update(staff_update)
+
+    processor = TelegramConversationProcessor(
+        database=database,
+        agent=LeadQualificationAgent(FakeProvider()),
+        telegram=client,
+        allowed_user_id=88,
+    )
+    try:
+        reply = await processor.process_update("9901")
+        assert reply == "Your approval inbox is clear. No pending requests."
+        assert len(requests) == 1
+        async with database.sessions() as session:
+            assert await session.scalar(select(Conversation.id)) is None
+            state = await session.get(TelegramUpdateProcessing, "9901")
+            assert state.status == "processed"
+            assert await session.get(TelegramUpdatePayload, "9901") is None
+    finally:
+        await database.close()
