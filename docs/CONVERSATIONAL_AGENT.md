@@ -35,4 +35,4 @@ Research, support and general information requests should be answered without fo
 
 ## Current limitations
 
-Native lead, opportunity, follow-up, campaign, agency-service and knowledge tables plus staff approval and audit foundations are being introduced separately. Staff inbox commands, Telegram staff-mode UX, reply dispatch/outbox reconciliation, CRM search and campaign-to-revenue reporting remain future work. Do not represent unimplemented capabilities as available to customers.
+Native lead, opportunity, follow-up, campaign, agency-service and knowledge tables are introduced through reviewed Alembic migrations. Provisioned staff can use Telegram inbox commands to review and approve CRM proposals and customer reply drafts. Approved replies are dispatched through a transactional outbox; ambiguous delivery is not retried automatically. CRM search, pipeline dashboards, campaign-to-revenue reporting and automated follow-up delivery remain future work.
