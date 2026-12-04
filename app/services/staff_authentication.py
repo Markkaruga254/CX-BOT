@@ -132,3 +132,25 @@ class StaffAuthenticationService:
             )
             await session.commit()
         return "You have been signed out of the staff portal."
+
+
+    async def handle_telegram_command(self, *, telegram_user_id: int, command_text: str) -> str:
+        parts = command_text.strip().split()
+        if len(parts) < 2 or parts[0].split("@", maxsplit=1)[0].lower() != "/staff":
+            return "Use /staff login <work-email>, /staff verify <challenge> <code>, or /staff logout."
+        action = parts[1].lower()
+        if action == "login":
+            if len(parts) != 3:
+                return "Usage: /staff login <work-email>"
+            return await self.request_login(telegram_user_id=telegram_user_id, email=parts[2])
+        if action == "verify":
+            if len(parts) != 4:
+                return "Usage: /staff verify <challenge> <6-digit-code>"
+            return await self.verify_login(
+                telegram_user_id=telegram_user_id, challenge=parts[2], code=parts[3]
+            )
+        if action == "logout":
+            if len(parts) != 2:
+                return "Usage: /staff logout"
+            return await self.logout(telegram_user_id)
+        return "Use /staff login <work-email>, /staff verify <challenge> <code>, or /staff logout."
