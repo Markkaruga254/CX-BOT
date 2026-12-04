@@ -87,6 +87,7 @@ Approval rules:
 
 - `/leads [status]`, `/lead <id>`, `/pipeline`, `/followups`: admin/sales CRM reads.
 - `/propose-followup <lead-id> <ISO-8601-with-timezone> | <description>`: creates an approval request, not a follow-up.
+- `/propose-opportunity <lead-id> | <title> | <amount> [KES]`: creates an approval request, not an opportunity.
 - `/propose-knowledge <category> | <question> | <answer> | <source>`: saves unverified knowledge as a draft.
 - `/knowledge`: shows verified knowledge; admins also see drafts.
 - `/verify-knowledge <id>` and `/archive-knowledge <id>`: admin-only knowledge lifecycle actions. Every change is audited.
