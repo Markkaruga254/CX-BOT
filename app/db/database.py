@@ -25,12 +25,10 @@ class Database:
     )
 
     def __init__(self, database_url: str) -> None:
-        self.engine = create_async_engine(
-            database_url,
-            pool_pre_ping=True,
-            pool_size=2,
-            max_overflow=1,
-        )
+        engine_options = {"pool_pre_ping": True}
+        if not database_url.startswith("sqlite"):
+            engine_options.update(pool_size=2, max_overflow=1)
+        self.engine = create_async_engine(database_url, **engine_options)
         self.sessions = async_sessionmaker(
             self.engine, class_=AsyncSession, expire_on_commit=False
         )
