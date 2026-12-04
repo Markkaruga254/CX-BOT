@@ -57,8 +57,16 @@ async def receive_telegram_update(
         )
 
     # Active staff may use the bot even while customer access is allowlisted.
+    normalized_text = (message.text or "").strip().lower() if eligible else ""
     is_staff_auth_command = bool(
-        eligible and (message.text or "").strip().lower().startswith("/staff")
+        eligible
+        and (
+            normalized_text.startswith("/staff")
+            or normalized_text in {"/admin", "/portal"}
+            or "admin portal" in normalized_text
+            or "staff portal" in normalized_text
+            or "staff dashboard" in normalized_text
+        )
     )
     if (
         settings.telegram_agent_enabled
