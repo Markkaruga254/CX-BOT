@@ -16,6 +16,34 @@ from app.services.staff_portal_routing import is_staff_command, is_staff_portal_
 from app.services.staff_telegram_handler import StaffTelegramHandler
 
 
+STAFF_CALLBACK_COMMANDS = {
+    "staff:dashboard": "/dashboard",
+    "staff:customers": "/customers",
+    "staff:leads": "/leads",
+    "staff:pipeline": "/pipeline",
+    "staff:followups": "/followups",
+    "staff:approvals": "/inbox",
+    "staff:help": "/start",
+}
+STAFF_INLINE_KEYBOARD = {
+    "inline_keyboard": [
+        [
+            {"text": "Dashboard", "callback_data": "staff:dashboard"},
+            {"text": "Customer inbox", "callback_data": "staff:customers"},
+        ],
+        [
+            {"text": "Leads", "callback_data": "staff:leads"},
+            {"text": "Pipeline", "callback_data": "staff:pipeline"},
+        ],
+        [
+            {"text": "Follow-ups", "callback_data": "staff:followups"},
+            {"text": "Approvals", "callback_data": "staff:approvals"},
+        ],
+        [{"text": "Help", "callback_data": "staff:help"}],
+    ]
+}
+
+
 class UpdateAlreadyProcessing(RuntimeError):
     """The task arrived while another worker holds a live processing lease."""
 
@@ -80,7 +108,38 @@ class TelegramConversationProcessor:
         return await self._process(update)
 
     async def _process(self, update: TelegramUpdate) -> str | None:
-        message = update.message
+        callback = update.callback_query
+        is_callback_action = callback is not None
+        if is_callback_action:
+            if (
+                callback.message is None
+                or callback.message.chat.type != "private"
+                or callback.from_user.is_bot
+            ):
+                await self._telegram.answer_callback_query(
+                    callback.id, text="This staff action is unavailable.", show_alert=True
+                )
+                return None
+            command = STAFF_CALLBACK_COMMANDS.get(callback.data or "")
+            if command is None:
+                await self._telegram.answer_callback_query(
+                    callback.id, text="That menu action is no longer available.", show_alert=True
+                )
+                async with self._database.sessions() as session:
+                    await ConversationRepository(session).mark_update_processed(
+                        str(update.update_id)
+                    )
+                return None
+            message = callback.message.model_copy(
+                update={"from_user": callback.from_user, "text": command}
+            )
+            update = update.model_copy(
+                update={"message": message, "callback_query": None}
+            )
+            await self._telegram.answer_callback_query(callback.id)
+        else:
+            message = update.message
+
         if (
             message is None
             or message.chat.type != "private"
@@ -95,7 +154,7 @@ class TelegramConversationProcessor:
         normalized_text = message.text.strip().lower()
         is_staff_auth_command = normalized_text.startswith("/staff")
         portal_request = is_staff_portal_request(normalized_text)
-        if portal_request:
+        if portal_request and not is_callback_action:
             async with self._database.sessions() as session:
                 repository = ConversationRepository(session)
                 if not await repository.claim_update(update_id):
@@ -171,7 +230,9 @@ class TelegramConversationProcessor:
                     )
             try:
                 response = await self._staff_handler.handle(update)
-                await self._telegram.send_message(message.chat.id, response)
+                await self._telegram.send_message(
+                    message.chat.id, response, reply_markup=STAFF_INLINE_KEYBOARD
+                )
                 async with self._database.sessions() as session:
                     await ConversationRepository(session).mark_update_processed(
                         update_id
