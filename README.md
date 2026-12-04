@@ -31,6 +31,9 @@ CX-BOT connects customer conversations on Telegram to a verified agency profile.
 - Contextual customer-response drafts and structured fact extraction in one model call.
 - Native PostgreSQL lead, opportunity, follow-up, campaign, agency-service and knowledge schema, introduced through reviewed Alembic migrations.
 - Staff Telegram inbox, role-checked approvals, exact-payload review, transactional reply outbox and audit events.
+- Database-backed verified agency services and knowledge supplied to Gemini at runtime.
+- Configurable allowlist/public customer access mode; allowlist remains the safe default.
+- Staff CRM operations: lead search/detail, pipeline summary, follow-up list and approval-gated follow-up proposals.
 - Multi-turn qualification state that preserves previously known facts.
 - Explicit /start and /help welcome handling.
 - Configurable AGENCY_PROFILE containing verified agency knowledge.
@@ -70,4 +73,4 @@ See docs/STAGING_DEPLOYMENT.md and docs/cloud-tasks-setup.md for the active stag
 
 ## Roadmap
 
-The PostgreSQL lead-management foundation, staff Telegram inbox and approved-reply outbox are implemented on the feature branch. CRM search, campaign-to-revenue reporting, automated follow-up delivery and controlled staging rollout remain subsequent milestones. Do not represent unimplemented capabilities as live until verified.
+The PostgreSQL lead-management foundation, staff Telegram inbox and approved-reply outbox are implemented on the feature branch. Campaign attribution, automated follow-up reminders, staff provisioning UI, CRM dashboard and controlled staging rollout remain subsequent milestones. Do not represent unimplemented capabilities as live until verified.
