@@ -30,6 +30,8 @@ Team membership is provisioned in `staff_team_memberships`; a manager with no te
 
 ## Telegram commands
 
+After sign-in, the bot presents an inline keyboard for Dashboard, Customer Inbox, Leads, Pipeline, Follow-ups, Approvals, and Help. The same actions remain available as text commands.
+
 - `/dashboard` — assigned workload summary.
 - `/customers` — assigned customer conversations.
 - `/conversation <id>` — inspect recent messages for an assigned conversation.
