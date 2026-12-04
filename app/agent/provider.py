@@ -15,6 +15,7 @@ class QualificationProvider(Protocol):
         message: str,
         previous_state: QualificationExtraction | None,
         history: list[ConversationMessage],
+        agency_context: str | None = None,
     ) -> AgentTurn: ...
 
 
@@ -65,10 +66,11 @@ class VertexQualificationProvider:
         message: str,
         previous_state: QualificationExtraction | None,
         history: list[ConversationMessage],
+        agency_context: str | None = None,
     ) -> AgentTurn:
         context = previous_state.model_dump(exclude_none=True) if previous_state else {}
         prompt = (
-            f"Agency profile (trusted configuration):\n{self._agency_profile}\n\n"
+            f"Verified agency context (trusted database/configuration):\n{agency_context or self._agency_profile}\n\n"
             f"Known qualification facts (structured context):\n"
             f"{json.dumps(context, ensure_ascii=False)}\n\n"
             f"Recent conversation (oldest first):\n"
