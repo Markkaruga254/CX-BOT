@@ -9,6 +9,7 @@ class QualificationExtraction(BaseModel):
     contact_name: str | None = None
     business_name: str | None = None
     contact_phone: str | None = None
+    contact_email: str | None = None
     service_interest: str | None = None
     budget_range: str | None = None
     timeline: str | None = None
