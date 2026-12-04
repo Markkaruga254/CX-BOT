@@ -5,7 +5,9 @@ from app.agent.schemas import (
 )
 from app.agent.service import LeadQualificationAgent
 from app.db.database import Database
+from app.db.models import OutboundMessage
 from app.db.repository import ConversationRepository
+from sqlalchemy import select
 from app.integrations.telegram import TelegramClient, TelegramUpdate
 from app.services.outbound_dispatcher import OutboundMessageDispatcher
 from app.services.staff_telegram_handler import StaffTelegramHandler
@@ -32,9 +34,9 @@ class TelegramConversationProcessor:
         self._telegram = telegram
         self._allowed_user_id = allowed_user_id
         self._customer_access_mode = customer_access_mode
-        dispatcher = OutboundMessageDispatcher(database=database, telegram=telegram)
+        self._dispatcher = OutboundMessageDispatcher(database=database, telegram=telegram)
         self._staff_handler = StaffTelegramHandler(
-            database=database, dispatcher=dispatcher
+            database=database, dispatcher=self._dispatcher
         )
 
     async def _agency_context(self) -> str | None:
@@ -153,15 +155,20 @@ class TelegramConversationProcessor:
                 agency_context=await self._agency_context(),
             )
             async with self._database.sessions() as session:
-                await ConversationRepository(session).save_agent_turn(
+                draft_id = await ConversationRepository(session).save_agent_turn(
                     conversation_id=result.conversation_id,
                     update_id=update_id,
                     qualification_state=result.qualification.model_dump(),
                     reply=result.reply,
-                    actions=[
-                        action.model_dump(mode="json") for action in result.actions
-                    ],
+                    actions=[],
                 )
+                outbox_id = await session.scalar(
+                    select(OutboundMessage.id).where(
+                        OutboundMessage.reply_draft_id == draft_id
+                    )
+                )
+            if outbox_id is not None:
+                await self._dispatcher.dispatch(outbox_id)
             return result.reply
         except Exception as exc:
             async with self._database.sessions() as session:
