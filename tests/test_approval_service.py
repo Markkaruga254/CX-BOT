@@ -302,7 +302,7 @@ async def test_modified_approval_payload_is_marked_stale(session_factory):
         session.add(approval)
         await session.commit()
 
-        approval.payload["contact_name"] = "Changed after review"
+        approval.payload = {**approval.payload, "contact_name": "Changed after review"}
         await session.commit()
         with pytest.raises(ApprovalError, match="payload changed"):
             await ApprovalService(session).review(
