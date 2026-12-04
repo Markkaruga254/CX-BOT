@@ -14,6 +14,8 @@ from app.db.models import (
     Lead,
     Opportunity,
     ReplyDraft,
+    Conversation,
+    Message,
     StaffTeamMembership,
 )
 from app.db.repository import ConversationRepository
@@ -60,6 +62,14 @@ class StaffTelegramHandler:
 
                 if command in {"/start", "/help"}:
                     return self._help_text()
+                if command == "/dashboard":
+                    return await self._dashboard(session, staff)
+                if command in {"/customers", "/customer-inbox"}:
+                    return await self._customer_inbox(session, staff)
+                if command == "/conversation":
+                    if len(parts) != 2:
+                        return "Usage: /conversation <conversation-id>"
+                    return await self._conversation_detail(session, staff, parts[1])
                 if command == "/inbox":
                     return await self._inbox(session, staff.role)
                 if command == "/leads":
@@ -154,6 +164,106 @@ class StaffTelegramHandler:
             return f"Approved and completed {action_type} ({reviewed.id[:8]})."
         return f"Approved {action_type} ({reviewed.id[:8]})."
 
+    async def _dashboard(self, session, staff) -> str:
+        visible_staff_ids = await self._visible_staff_ids(session, staff)
+        lead_query = select(Lead.id)
+        conversation_query = select(Conversation.id)
+        follow_up_query = select(FollowUp.id).where(FollowUp.status == "pending")
+        if visible_staff_ids is not None:
+            lead_query = lead_query.where(Lead.assigned_to_staff_id.in_(visible_staff_ids))
+            conversation_query = conversation_query.where(
+                Conversation.assigned_to_staff_id.in_(visible_staff_ids)
+            )
+            follow_up_query = follow_up_query.join(
+                Lead, Lead.id == FollowUp.lead_id
+            ).where(Lead.assigned_to_staff_id.in_(visible_staff_ids))
+        lead_count = await session.scalar(
+            select(func.count()).select_from(Lead).where(Lead.id.in_(lead_query))
+        )
+        conversation_count = await session.scalar(
+            select(func.count()).select_from(Conversation).where(
+                Conversation.id.in_(conversation_query)
+            )
+        )
+        follow_up_count = await session.scalar(
+            select(func.count()).select_from(FollowUp).where(
+                FollowUp.id.in_(follow_up_query)
+            )
+        )
+        return (
+            f"CX-BOT staff dashboard — {staff.display_name}\n"
+            f"Role: {staff.role.replace('_', ' ').title()}\n"
+            f"Assigned customer conversations: {conversation_count or 0}\n"
+            f"Assigned leads: {lead_count or 0}\n"
+            f"Pending follow-ups: {follow_up_count or 0}\n\n"
+            "Use /customers for your customer inbox, /leads for CRM leads, "
+            "or /inbox for pending approvals."
+        )
+
+    async def _customer_inbox(self, session, staff) -> str:
+        query = select(Conversation).order_by(Conversation.updated_at.desc()).limit(10)
+        visible_staff_ids = await self._visible_staff_ids(session, staff)
+        if visible_staff_ids is not None:
+            query = query.where(Conversation.assigned_to_staff_id.in_(visible_staff_ids))
+        conversations = (await session.scalars(query)).all()
+        if not conversations:
+            return "Your assigned customer inbox is clear."
+        lines = ["Assigned customer conversations (most recently active first):"]
+        for conversation in conversations:
+            name = conversation.first_name or conversation.username or "Telegram customer"
+            latest = await session.scalar(
+                select(Message.text)
+                .where(Message.conversation_id == conversation.id)
+                .order_by(Message.sent_at.desc())
+                .limit(1)
+            )
+            lines.append(
+                f"{conversation.id[:8]} · {self._preview(name, 35)} "
+                f"[{conversation.status}] — {self._preview(latest or 'No message text', 75)}"
+            )
+        lines.append("Use /conversation <id> to inspect a conversation.")
+        return "\n".join(lines)[:3800]
+
+    async def _conversation_detail(self, session, staff, prefix: str) -> str:
+        if not re.fullmatch(r"[0-9a-fA-F-]{8,36}", prefix):
+            raise ValueError("Conversation ID must be at least 8 hexadecimal characters.")
+        matches = (
+            await session.scalars(
+                select(Conversation).where(Conversation.id.like(f"{prefix}%"))
+            )
+        ).all()
+        if not matches:
+            raise LookupError("Conversation was not found.")
+        if len(matches) > 1:
+            raise ValueError("Conversation ID prefix is ambiguous; use more characters.")
+        conversation = matches[0]
+        visible_staff_ids = await self._visible_staff_ids(session, staff)
+        if (
+            visible_staff_ids is not None
+            and conversation.assigned_to_staff_id not in visible_staff_ids
+        ):
+            raise LookupError("Conversation was not found in your assigned workload.")
+        messages = (
+            await session.scalars(
+                select(Message)
+                .where(Message.conversation_id == conversation.id)
+                .order_by(Message.sent_at.desc())
+                .limit(8)
+            )
+        ).all()
+        name = conversation.first_name or conversation.username or "Telegram customer"
+        lines = [
+            f"Conversation {conversation.id[:8]} — {conversation.status}",
+            f"Customer: {name}",
+            f"Telegram user ID: {conversation.external_user_id or 'Unavailable'}",
+            "",
+            "Recent messages (newest first):",
+        ]
+        for item in messages:
+            direction = "Customer" if item.direction == "inbound" else "CX-BOT"
+            lines.append(f"{direction}: {self._preview(item.text or '[empty]', 300)}")
+        return "\n".join(lines)[:3800]
+
     async def _inbox(self, session, role: str) -> str:
         actions = ApprovalService.ROLE_ACTIONS.get(role, set())
         if not actions:
@@ -227,7 +337,7 @@ class StaffTelegramHandler:
     async def _visible_staff_ids(self, session, staff) -> list[str] | None:
         if staff.role == "admin":
             return None
-        if staff.role == "sales_manager":
+        if staff.role.endswith("_manager"):
             team_ids = select(StaffTeamMembership.team_id).where(
                 StaffTeamMembership.staff_id == staff.id
             )
@@ -625,6 +735,9 @@ class StaffTelegramHandler:
     def _help_text() -> str:
         return (
             "CX-BOT staff commands\n"
+            "/dashboard — view your assigned workload\n"
+            "/customers — list assigned customer conversations\n"
+            "/conversation <id> — inspect recent messages for an assigned conversation\n"
             "/inbox — list approvals assigned to your role\n"
             "/approve <id> — approve a CRM action or customer reply\n"
             "/reject <id> <reason> — reject with an audit reason\n"
