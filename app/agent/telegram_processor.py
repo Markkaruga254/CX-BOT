@@ -149,7 +149,8 @@ class TelegramConversationProcessor:
                     message=message.text.strip(),
                     previous_state=previous,
                     history=history,
-                )
+                ),
+                agency_context=await self._agency_context(),
             )
             async with self._database.sessions() as session:
                 await ConversationRepository(session).save_agent_turn(
