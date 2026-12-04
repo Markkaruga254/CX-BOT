@@ -1,5 +1,6 @@
 from functools import lru_cache
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -39,6 +40,15 @@ class Settings(BaseSettings):
     telegram_task_service_account_email: str | None = None
     telegram_task_oidc_audience: str | None = None
     database_url: SecretStr | None = None
+
+    @field_validator("agency_timezone")
+    @classmethod
+    def validate_agency_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError("AGENCY_TIMEZONE must be a valid IANA timezone.") from exc
+        return value
 
     @field_validator("telegram_task_target_url", "telegram_task_oidc_audience")
     @classmethod
