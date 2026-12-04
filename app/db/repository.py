@@ -64,6 +64,17 @@ class ConversationRepository:
             return False
 
         message = update.message
+        if (
+            message is None
+            and update.callback_query is not None
+            and update.callback_query.message is not None
+        ):
+            message = update.callback_query.message.model_copy(
+                update={
+                    "from_user": update.callback_query.from_user,
+                    "text": update.callback_query.data,
+                }
+            )
         eligible = (
             message is not None
             and message.chat.type == "private"
