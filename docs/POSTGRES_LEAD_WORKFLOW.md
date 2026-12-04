@@ -76,7 +76,7 @@ RLS is still disabled on the five pre-existing public conversation tables. Do no
 
 - Telegram staff inbox and staff-mode command UX.
 - Staff provisioning UI.
-- Staff Telegram inbox commands and transactional outbox delivery are implemented on this branch; production/staging rollout and manual reconciliation procedures remain separate.
+- Staff Telegram inbox commands and transactional outbox delivery are implemented on this branch. CRM search, campaign-to-revenue reporting, staging rollout and manual reconciliation procedures remain separate.
 - Campaign reporting and revenue attribution dashboards.
 - Automated follow-up delivery.
 - Cloud Run deployment, Secret Manager changes, Telegram agent activation or production rollout.
