@@ -149,9 +149,21 @@ class TelegramConversationProcessor:
                     )
                 raise
 
+        staff_command = normalized_text.split(maxsplit=1)[0].split("@", maxsplit=1)[0]
+        staff_commands = {"/dashboard", "/customers", "/customer-inbox", "/conversation", "/assign-conversation", "/inbox", "/approve", "/reject", "/leads", "/lead", "/pipeline", "/followups", "/knowledge", "/propose-knowledge", "/verify-knowledge", "/archive-knowledge", "/propose-followup", "/propose-opportunity", "/assign-lead"}
         async with self._database.sessions() as session:
             repository = ConversationRepository(session)
             staff = await repository.get_active_staff(message.from_user.id)
+
+        if staff is None and staff_command in staff_commands:
+            response = (
+                "This staff command requires an active staff session. "
+                "Sign in with /staff login <work-email>."
+            )
+            await self._telegram.send_message(message.chat.id, response)
+            async with self._database.sessions() as session:
+                await ConversationRepository(session).mark_update_processed(update_id)
+            return response
 
         if staff is not None:
             async with self._database.sessions() as session:
