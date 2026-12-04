@@ -1,4 +1,3 @@
-import re
 from uuid import uuid4
 
 import httpx
@@ -59,11 +58,8 @@ async def test_email_otp_pairs_staff_identity_to_telegram_and_creates_session():
         sent = await service.request_login(
             telegram_user_id=telegram_id, email="AGENT@example.com"
         )
-        match = re.search(r"/staff verify ([A-Za-z0-9_-]+) <6-digit-code>", sent)
-        assert match is not None
-        result = await service.verify_login(
-            telegram_user_id=telegram_id, challenge=match.group(1), code="123456"
-        )
+        assert "/staff verify <6-digit-code>" in sent
+        result = await service.verify_login(telegram_user_id=telegram_id, code="123456")
         assert "Signed in as Support Agent" in result
         assert [request.url.path.rsplit("/", 1)[-1] for request in requests] == [
             "otp",
