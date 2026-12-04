@@ -36,6 +36,10 @@ def upgrade() -> None:
         sa.Column("ends_at", sa.DateTime(timezone=True)),
         sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.true()),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.CheckConstraint(
+            "ends_at IS NULL OR starts_at IS NULL OR ends_at >= starts_at",
+            name="ck_campaign_date_range",
+        ),
     )
     op.create_table(
         "agency_services",
@@ -48,6 +52,10 @@ def upgrade() -> None:
         sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.true()),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.CheckConstraint(
+            "public_price IS NULL OR public_price >= 0",
+            name="ck_agency_service_public_price",
+        ),
     )
     op.create_table(
         "agency_knowledge",
@@ -95,6 +103,10 @@ def upgrade() -> None:
             "intent IN ('buying', 'researching', 'support', 'other')",
             name="ck_lead_intent",
         ),
+        sa.CheckConstraint(
+            "qualification_confidence >= 0 AND qualification_confidence <= 1",
+            name="ck_lead_confidence",
+        ),
     )
     op.create_index("ix_leads_status_created_at", "leads", ["status", "created_at"])
     op.create_table(
@@ -113,6 +125,10 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "stage IN ('discovery', 'proposal', 'negotiation', 'won', 'lost')",
             name="ck_opportunity_stage",
+        ),
+        sa.CheckConstraint(
+            "amount IS NULL OR amount >= 0",
+            name="ck_opportunity_amount",
         ),
     )
     op.create_index("ix_opportunities_stage_created_at", "opportunities", ["stage", "created_at"])
