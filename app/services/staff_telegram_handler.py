@@ -14,6 +14,7 @@ from app.db.models import (
     Lead,
     Opportunity,
     ReplyDraft,
+    StaffTeamMembership,
 )
 from app.db.repository import ConversationRepository
 from app.integrations.telegram import TelegramUpdate
@@ -63,18 +64,18 @@ class StaffTelegramHandler:
                     return await self._inbox(session, staff.role)
                 if command == "/leads":
                     self._require_sales(staff.role)
-                    return await self._leads(session, parts[1] if len(parts) > 1 else None)
+                    return await self._leads(session, staff, parts[1] if len(parts) > 1 else None)
                 if command == "/lead":
                     self._require_sales(staff.role)
                     if len(parts) != 2:
                         return "Usage: /lead <lead-id>"
-                    return await self._lead_detail(session, parts[1])
+                    return await self._lead_detail(session, staff, parts[1])
                 if command == "/pipeline":
                     self._require_sales(staff.role)
-                    return await self._pipeline(session)
+                    return await self._pipeline(session, staff)
                 if command == "/followups":
                     self._require_sales(staff.role)
-                    return await self._followups(session)
+                    return await self._followups(session, staff)
                 if command == "/knowledge":
                     return await self._knowledge(session, staff.role)
                 if command == "/propose-knowledge":
@@ -218,12 +219,32 @@ class StaffTelegramHandler:
 
     @staticmethod
     def _require_sales(role: str) -> None:
-        if role not in {"admin", "sales"}:
-            raise StaffAuthorizationError("Only admin or sales staff can access CRM operations.")
+        if role not in {"admin", "sales_manager", "sales"}:
+            raise StaffAuthorizationError("Only sales staff and sales managers can access CRM operations.")
 
-    async def _leads(self, session, status_filter: str | None) -> str:
+    async def _visible_staff_ids(self, session, staff) -> list[str] | None:
+        if staff.role == "admin":
+            return None
+        if staff.role == "sales_manager":
+            team_ids = select(StaffTeamMembership.team_id).where(
+                StaffTeamMembership.staff_id == staff.id
+            )
+            member_ids = (
+                await session.scalars(
+                    select(StaffTeamMembership.staff_id).where(
+                        StaffTeamMembership.team_id.in_(team_ids)
+                    )
+                )
+            ).all()
+            return list(set(member_ids) | {staff.id})
+        return [staff.id]
+
+    async def _leads(self, session, staff, status_filter: str | None) -> str:
         allowed = {"new", "contacted", "qualified", "disqualified", "converted"}
         query = select(Lead).order_by(Lead.updated_at.desc()).limit(10)
+        visible_staff_ids = await self._visible_staff_ids(session, staff)
+        if visible_staff_ids is not None:
+            query = query.where(Lead.assigned_to_staff_id.in_(visible_staff_ids))
         if status_filter:
             if status_filter not in allowed:
                 return "Invalid lead status. Use: " + ", ".join(sorted(allowed))
@@ -242,8 +263,8 @@ class StaffTelegramHandler:
         lines.append("Use /lead <id> for details.")
         return "\n".join(lines)[:3800]
 
-    async def _lead_detail(self, session, prefix: str) -> str:
-        lead = await self._find_lead(session, prefix)
+    async def _lead_detail(self, session, staff, prefix: str) -> str:
+        lead = await self._find_lead(session, prefix, staff)
         opportunities = (
             await session.scalars(
                 select(Opportunity).where(Opportunity.lead_id == lead.id)
@@ -279,19 +300,25 @@ class StaffTelegramHandler:
             )
         return "\n".join(lines)[:3800]
 
-    async def _pipeline(self, session) -> str:
+    async def _pipeline(self, session, staff) -> str:
+        visible_staff_ids = await self._visible_staff_ids(session, staff)
+        lead_query = select(Lead.id)
+        if visible_staff_ids is not None:
+            lead_query = lead_query.where(Lead.assigned_to_staff_id.in_(visible_staff_ids))
         lead_rows = (
             await session.execute(
-                select(Lead.status, func.count(Lead.id)).group_by(Lead.status)
+                select(Lead.status, func.count(Lead.id))
+                .where(Lead.id.in_(lead_query))
+                .group_by(Lead.status)
             )
         ).all()
-        opportunity_rows = (
-            await session.execute(
-                select(Opportunity.stage, func.count(Opportunity.id)).group_by(
-                    Opportunity.stage
-                )
-            )
-        ).all()
+        opportunity_query = (
+            select(Opportunity.stage, func.count(Opportunity.id))
+            .join(Lead, Lead.id == Opportunity.lead_id)
+            .where(Lead.id.in_(lead_query))
+            .group_by(Opportunity.stage)
+        )
+        opportunity_rows = (await session.execute(opportunity_query)).all()
         lead_total = sum(count for _, count in lead_rows)
         opportunity_total = sum(count for _, count in opportunity_rows)
         lines = [
@@ -303,16 +330,18 @@ class StaffTelegramHandler:
         ]
         return "\n".join(lines)
 
-    async def _followups(self, session) -> str:
-        rows = (
-            await session.execute(
-                select(FollowUp, Lead)
-                .join(Lead, Lead.id == FollowUp.lead_id)
-                .where(FollowUp.status == "pending")
-                .order_by(FollowUp.due_at.asc())
-                .limit(10)
-            )
-        ).all()
+    async def _followups(self, session, staff) -> str:
+        query = (
+            select(FollowUp, Lead)
+            .join(Lead, Lead.id == FollowUp.lead_id)
+            .where(FollowUp.status == "pending")
+            .order_by(FollowUp.due_at.asc())
+            .limit(10)
+        )
+        visible_staff_ids = await self._visible_staff_ids(session, staff)
+        if visible_staff_ids is not None:
+            query = query.where(Lead.assigned_to_staff_id.in_(visible_staff_ids))
+        rows = (await session.execute(query)).all()
         if not rows:
             return "No pending follow-ups."
         lines = ["Upcoming follow-ups:"]
@@ -460,7 +489,7 @@ class StaffTelegramHandler:
                 "Usage: /propose-followup <lead-id> <ISO-8601-with-timezone> | "
                 "<description>"
             )
-        lead = await self._find_lead(session, parts[1])
+        lead = await self._find_lead(session, parts[1], staff)
         try:
             due_at = datetime.fromisoformat(parts[2])
         except ValueError as exc:
@@ -516,7 +545,7 @@ class StaffTelegramHandler:
                 "Usage: /propose-opportunity <lead-id> | <title> | "
                 "<amount> [KES]"
             )
-        lead = await self._find_lead(session, fields[0])
+        lead = await self._find_lead(session, fields[0], staff)
         title = fields[1][:255]
         amount_parts = fields[2].split()
         if len(amount_parts) not in {1, 2}:
@@ -569,7 +598,7 @@ class StaffTelegramHandler:
             "Use /inbox to review it."
         )
 
-    async def _find_lead(self, session, prefix: str) -> Lead:
+    async def _find_lead(self, session, prefix: str, staff) -> Lead:
         if not re.fullmatch(r"[0-9a-fA-F-]{8,36}", prefix):
             raise ValueError("Lead ID must be at least 8 hexadecimal characters.")
         matches = (
@@ -579,7 +608,11 @@ class StaffTelegramHandler:
             raise LookupError("Lead was not found.")
         if len(matches) > 1:
             raise ValueError("Lead ID prefix is ambiguous; use more characters.")
-        return matches[0]
+        lead = matches[0]
+        visible_staff_ids = await self._visible_staff_ids(session, staff)
+        if visible_staff_ids is not None and lead.assigned_to_staff_id not in visible_staff_ids:
+            raise LookupError("Lead was not found in your assigned workload.")
+        return lead
 
     @staticmethod
     def _preview(value: str, limit: int = 110) -> str:
