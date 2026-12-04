@@ -70,4 +70,4 @@ See docs/STAGING_DEPLOYMENT.md and docs/cloud-tasks-setup.md for the active stag
 
 ## Roadmap
 
-The first PostgreSQL lead-management foundation is being introduced on its feature branch. Staff inbox commands, Telegram staff-mode UX, approved-reply dispatch/outbox reconciliation, CRM search, campaign-to-revenue reporting and controlled staging rollout remain subsequent milestones. Do not represent those capabilities as live until implemented and verified.
+The PostgreSQL lead-management foundation, staff Telegram inbox and approved-reply outbox are implemented on the feature branch. CRM search, campaign-to-revenue reporting, automated follow-up delivery and controlled staging rollout remain subsequent milestones. Do not represent unimplemented capabilities as live until verified.
