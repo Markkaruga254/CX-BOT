@@ -20,35 +20,53 @@ On the ERPNext site, open **Customize Form**, select **Lead**, and add:
 | No Copy | Enabled |
 | In List View | Disabled |
 
-The field is now present in the live ERPNext Lead DocType with the configuration
+The field is present in the live ERPNext Lead DocType with the configuration
 above. Its unique constraint is enforced by ERPNext itself; application-side
 pre-checks alone do not protect against concurrent requests.
 
-The connected CX-BOT integration account has successfully queried the Lead
-DocType while requesting this field. API write access has not yet been verified.
-Because the field is marked read-only, do not assume that create-time API
-population works until the administrator confirms it or a safe, non-customer
-test method is agreed.
-
 ## Integration account permissions
 
-The Lead permission metadata includes a `PBM API Integration` role with
-create and write permission at permission level 0. However, the connected
-integration user's own User record currently reports an empty `roles` list.
-The account's assignment to `PBM API Integration` is therefore not confirmed.
-An administrator should verify the role assignment and grant only the required
-Lead read/create/write access. Do not grant System Manager or unrestricted
-administrator access as a workaround.
+The administrator confirmed that the enabled `pbm_integration_bot` account has
+the `PBM API Integration` role and Role Profile. The live Lead DocType
+permission metadata independently confirms that this role has Read, Create,
+and Write at permission level 0, without Delete, Submit, Cancel, Amend,
+Export, Import, or Share.
 
-The `custom_cxbot_conversation_id` field is at permission level 0 and marked
-read-only. Confirm that the integration can populate it during Lead creation
-through the supported API path while retaining the intended read-only UI
-behavior. Do not test by creating a real customer Lead.
+The integration authenticated successfully and performed the MVP API checks
+below. These successful operations demonstrate the effective Lead read/create
+permissions needed by the current workflow. Do not grant System Manager or
+unrestricted administrator access as a workaround.
 
-For deployments managed as code, create the equivalent `Custom Field` record
-for DocType `Lead` with `fieldtype=Data`, `fieldname=custom_cxbot_conversation_id`,
-`unique=1`, `read_only=1`, `reqd=0`, and `no_copy=1`. Apply it through the
-site's normal migration/deployment process.
+The `custom_cxbot_conversation_id` field remains at permission level 0 and
+marked Read Only. A successful API create test confirmed that ERPNext accepts
+the conversation ID during API insertion while preserving the Read Only field
+configuration. The Read Only property therefore does not block the supported
+server-side API create path used by CX-BOT.
+
+## MVP API validation (4 December 2026)
+
+The following tests were performed against the live MVP ERPNext instance using
+synthetic, clearly labelled test data only:
+
+| Test | Result |
+|---|---|
+| API authentication | Passed |
+| Lead create with `custom_cxbot_conversation_id` | Passed |
+| Read back created Lead and conversation ID | Passed |
+| Duplicate insert with the same conversation ID | Rejected by ERPNext unique constraint |
+| Confirm only one Lead exists for the test conversation ID | Passed |
+| Create ToDo linked to the synthetic Lead | Passed |
+| Read back linked ToDo | Passed |
+
+Synthetic records retained for MVP demonstration:
+
+- Lead: `CRM-LEAD-2026-00002`
+- Conversation ID: `CXBOT-MVP-VERIFY-20261204-1139Z`
+- ToDo: `3099sdoov7`
+
+The records are explicitly labelled as CX-BOT synthetic tests and contain no
+real customer information. The integration role intentionally has no Delete
+permission, so these records were not removed through the integration account.
 
 ## Application behavior
 
@@ -61,10 +79,16 @@ site's normal migration/deployment process.
   conversation idempotency key.
 - Existing Leads created manually may leave this field empty.
 
-## Deployment verification
+## Remaining integration validation
 
-Before enabling CRM writes, verify that the dedicated CX-BOT integration
-account is assigned the required role and can populate this field during Lead
-creation as well as read it back. Do not use a real customer Lead as a
-permission test. Keep the Telegram agent disabled and live CRM writes gated
-until this verification is complete.
+The live API has now verified Lead creation, conversation ID population,
+read-back, uniqueness enforcement, and ToDo creation. The remaining work is to
+exercise the application-level Telegram-to-ERPNext workflow in staging and
+validate any Opportunity workflow using a valid Competitor record and an
+explicit rate. Keep the Telegram agent disabled until the staging workflow
+checks pass; do not activate production automation as part of this MVP test.
+
+For deployments managed as code, create the equivalent `Custom Field` record
+for DocType `Lead` with `fieldtype=Data`, `fieldname=custom_cxbot_conversation_id`,
+`unique=1`, `read_only=1`, `reqd=0`, and `no_copy=1`. Apply it through the
+site's normal migration/deployment process.
