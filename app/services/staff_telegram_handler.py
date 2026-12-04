@@ -1,4 +1,5 @@
 import re
+from decimal import Decimal, InvalidOperation
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -98,6 +99,9 @@ class StaffTelegramHandler:
                 if command == "/propose-followup":
                     self._require_sales(staff.role)
                     return await self._propose_followup(session, staff, message.text)
+                if command == "/propose-opportunity":
+                    self._require_sales(staff.role)
+                    return await self._propose_opportunity(session, staff, message.text)
                 if command == "/approve":
                     if len(parts) != 2:
                         return "Usage: /approve <request-id>"
@@ -505,6 +509,66 @@ class StaffTelegramHandler:
             "Use /inbox to review it."
         )
 
+    async def _propose_opportunity(self, session, staff, command_text: str) -> str:
+        fields = [part.strip() for part in command_text.partition(" ")[2].split("|")]
+        if len(fields) != 3 or not all(fields):
+            return (
+                "Usage: /propose-opportunity <lead-id> | <title> | "
+                "<amount> [KES]"
+            )
+        lead = await self._find_lead(session, fields[0])
+        title = fields[1][:255]
+        amount_parts = fields[2].split()
+        if len(amount_parts) not in {1, 2}:
+            raise ValueError("Amount must be a number optionally followed by a currency code.")
+        try:
+            amount = Decimal(amount_parts[0])
+        except InvalidOperation as exc:
+            raise ValueError("Opportunity amount must be a valid number.") from exc
+        if not amount.is_finite() or amount < 0 or amount > Decimal("9999999999.99"):
+            raise ValueError("Opportunity amount is outside the allowed range.")
+        currency = amount_parts[1].upper() if len(amount_parts) == 2 else "KES"
+        if not re.fullmatch(r"[A-Z]{3}", currency):
+            raise ValueError("Currency must be a three-letter ISO code.")
+        payload = {
+            "lead_id": lead.id,
+            "title": title,
+            "service_name": lead.service_interest,
+            "amount": str(amount),
+            "currency": currency,
+            "stage": "discovery",
+        }
+        request_id = str(uuid4())
+        request = ApprovalRequest(
+            id=request_id,
+            action_type="opportunity.create",
+            status="pending",
+            target_type="opportunity",
+            idempotency_key=f"opportunity.create:{request_id}",
+            payload=payload,
+            payload_hash=ApprovalService._hash_payload(payload),
+            requested_by_staff_id=staff.id,
+        )
+        session.add(request)
+        session.add(
+            AuditEvent(
+                id=str(uuid4()),
+                actor_type="staff",
+                actor_staff_id=staff.id,
+                action="opportunity.approval_requested",
+                entity_type="lead",
+                entity_id=lead.id,
+                approval_request_id=request_id,
+                after_state={"status": "pending", "title": title},
+                metadata_json={"amount": str(amount), "currency": currency},
+            )
+        )
+        await session.commit()
+        return (
+            f"Opportunity proposal {request_id[:8]} submitted for staff approval. "
+            "Use /inbox to review it."
+        )
+
     async def _find_lead(self, session, prefix: str) -> Lead:
         if not re.fullmatch(r"[0-9a-fA-F-]{8,36}", prefix):
             raise ValueError("Lead ID must be at least 8 hexadecimal characters.")
@@ -534,6 +598,7 @@ class StaffTelegramHandler:
             "/pipeline — view pipeline totals (admin/sales)\n"
             "/followups — list pending follow-ups (admin/sales)\n"
             "/propose-followup <lead-id> <ISO-8601> | <description> — request a follow-up\n"
+            "/propose-opportunity <lead-id> | <title> | <amount> [KES]\n"
             "/knowledge — list verified knowledge (admin also sees drafts)\n"
             "/propose-knowledge <category> | <question> | <answer> | <source>\n"
             "/verify-knowledge <id> — admin verifies a source\n"
