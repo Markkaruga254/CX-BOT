@@ -16,6 +16,7 @@ from app.db.models import (
     Message,
     OutboundMessage,
     ReplyDraft,
+    StaffMember,
     TelegramUpdatePayload,
     TelegramUpdateProcessing,
     TelegramUpdateReceipt,
@@ -86,6 +87,14 @@ class ConversationRepository:
             await self._session.commit()
             return True
 
+        if message.from_user is not None:
+            staff = await self.get_active_staff(message.from_user.id)
+            if staff is not None:
+                # Staff commands are handled separately and must never create a
+                # customer conversation or enter the qualification history.
+                await self._session.commit()
+                return True
+
         chat_id = str(message.chat.id)
         dialect = self._session.bind.dialect.name if self._session.bind else ""
         values = {
@@ -151,6 +160,14 @@ class ConversationRepository:
             )
         await self._session.commit()
         return True
+
+    async def get_active_staff(self, telegram_user_id: int) -> StaffMember | None:
+        return await self._session.scalar(
+            select(StaffMember).where(
+                StaffMember.telegram_user_id == telegram_user_id,
+                StaffMember.is_active.is_(True),
+            )
+        )
 
     async def is_update_processed(self, update_id: str) -> bool:
         state = await self._session.get(TelegramUpdateProcessing, update_id)
