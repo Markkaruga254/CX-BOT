@@ -120,7 +120,13 @@ async def test_render_worker_processes_telegram_update_and_sends_autonomous_repl
             for _ in range(100):
                 async with database.sessions() as session:
                     state = await session.get(TelegramUpdateProcessing, "987654")
-                    if state is not None and state.status == "processed":
+                    outbox = await session.scalar(select(OutboundMessage))
+                    if (
+                        state is not None
+                        and state.status == "processed"
+                        and outbox is not None
+                        and outbox.status == "sent"
+                    ):
                         return
                 await asyncio.sleep(0.01)
             raise AssertionError("Telegram update was not marked processed")
