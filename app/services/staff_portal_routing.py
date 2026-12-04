@@ -24,7 +24,8 @@ STAFF_COMMANDS = frozenset(
 
 
 def command_name(text: str) -> str:
-    return text.strip().lower().split(maxsplit=1)[0].split("@", maxsplit=1)[0]
+    parts = text.strip().lower().split(maxsplit=1)
+    return parts[0].split("@", maxsplit=1)[0] if parts else ""
 
 
 def is_staff_command(text: str) -> bool:
@@ -34,7 +35,7 @@ def is_staff_command(text: str) -> bool:
 def is_staff_portal_request(text: str) -> bool:
     normalized = text.strip().lower()
     return (
-        normalized.startswith("/staff")
+        command_name(normalized) == "/staff"
         or is_staff_command(normalized)
         or normalized in {"/admin", "/portal"}
         or "admin portal" in normalized
