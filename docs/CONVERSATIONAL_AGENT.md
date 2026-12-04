@@ -8,11 +8,12 @@ CX-BOT is an AI-powered customer-experience and lead-intake agent for marketing 
 2. Load the current qualification state and recent conversation messages.
 3. Load active agency services and verified agency knowledge from PostgreSQL. Draft and archived knowledge are excluded.
 4. Pass the verified agency context, recent conversation, known lead facts and latest customer message to Gemini.
-5. Gemini returns a contextual customer-facing response and structured fact extraction in one response.
+5. Gemini returns a contextual customer-facing response, structured fact extraction and up to three bounded action proposals in one response.
 6. The backend merges facts without erasing previously known values and derives qualification status.
 7. The backend persists qualification state with the conversation and creates a reply draft for staff review.
 8. When qualification is complete, the backend creates a lead-creation approval proposal. It does not create the lead until authorized staff approve the exact proposal.
-9. Approved replies are dispatched through the transactional outbox. The processor never sends unreviewed customer-facing replies automatically.
+9. If an existing lead is associated with the conversation, bounded opportunity or follow-up proposals are converted into immutable approval requests. The backend validates dates and amounts; no CRM write occurs until staff approval.
+10. Approved replies are dispatched through the transactional outbox. The processor never sends unreviewed customer-facing replies automatically.
 
 The /start and /help commands return a deterministic welcome message and do not invoke Gemini.
 
