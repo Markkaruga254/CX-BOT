@@ -57,11 +57,15 @@ async def receive_telegram_update(
         )
 
     # Active staff may use the bot even while customer access is allowlisted.
+    is_staff_auth_command = bool(
+        eligible and (message.text or "").strip().lower().startswith("/staff")
+    )
     if (
         settings.telegram_agent_enabled
         and eligible
         and settings.telegram_customer_access_mode == "allowlist"
         and message.from_user.id != settings.telegram_allowed_user_id
+        and not is_staff_auth_command
     ):
         async with database.sessions() as session:
             staff = await ConversationRepository(session).get_active_staff(
