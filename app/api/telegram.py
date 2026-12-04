@@ -56,8 +56,7 @@ async def receive_telegram_update(
             detail="Conversation storage is not configured",
         )
 
-    # Staging customer traffic is restricted, but provisioned active staff
-    # must also be able to reach their Telegram inbox and approval commands.
+    # Active staff may use the bot even while customer access is allowlisted.
     if (
         settings.telegram_agent_enabled
         and eligible
@@ -90,19 +89,9 @@ async def receive_telegram_update(
             detail="Could not persist Telegram update",
         ) from exc
 
-    task_queue = getattr(request.app.state, "telegram_task_queue", None)
-    if eligible and task_queue is not None and not processed:
-        try:
-            await task_queue.enqueue_telegram_update(str(update.update_id))
-        except Exception as exc:
-            # Telegram will redeliver the update; persistence is idempotent and
-            # the same deterministic Cloud Task name can safely be enqueued again.
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Could not enqueue Telegram update",
-            ) from exc
+    if settings.telegram_agent_enabled and eligible and not processed:
         return {
-            "status": "queued",
+            "status": "queued" if recorded else "duplicate",
             "update_id": update.update_id,
             "has_message": True,
         }
