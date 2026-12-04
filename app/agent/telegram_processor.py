@@ -12,6 +12,7 @@ from app.db.repository import ConversationRepository
 from app.integrations.telegram import TelegramClient, TelegramUpdate
 from app.services.outbound_dispatcher import OutboundMessageDispatcher
 from app.services.staff_telegram_handler import StaffTelegramHandler
+from app.services.staff_authentication import StaffLoginError
 
 
 class UpdateAlreadyProcessing(RuntimeError):
@@ -94,10 +95,13 @@ class TelegramConversationProcessor:
             if self._staff_authentication is None:
                 response = "Staff email sign-in is not configured yet. Contact an administrator."
             else:
-                response = await self._staff_authentication.handle_telegram_command(
-                    telegram_user_id=message.from_user.id,
-                    command_text=message.text.strip(),
-                )
+                try:
+                    response = await self._staff_authentication.handle_telegram_command(
+                        telegram_user_id=message.from_user.id,
+                        command_text=message.text.strip(),
+                    )
+                except StaffLoginError as exc:
+                    response = f"Staff sign-in could not be completed: {exc}"
             await self._telegram.send_message(message.chat.id, response)
             async with self._database.sessions() as session:
                 await ConversationRepository(session).mark_update_processed(update_id)
