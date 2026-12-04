@@ -70,7 +70,11 @@ async def receive_telegram_update(
 
     # Active staff may use the bot even while customer access is allowlisted.
     is_staff_auth_command = bool(
-        eligible and is_staff_portal_request(message.text or "")
+        eligible
+        and (
+            update.callback_query is not None
+            or is_staff_portal_request(message.text or "")
+        )
     )
     if (
         settings.telegram_agent_enabled
