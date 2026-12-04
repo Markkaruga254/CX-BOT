@@ -26,7 +26,7 @@ This handoff supersedes the older ERPNext/CRM integration notes. CX-BOT is now b
 - Google Secret Manager for runtime credentials.
 - Backend authorization and validation are authoritative; Gemini has no direct database or credential access.
 
-The existing Telegram ingestion, message persistence, contextual agent and Cloud Tasks worker remain in place. Customer replies are drafts until approved by active staff. Provisioned staff use Telegram `/inbox`, `/approve` and `/reject` commands. Approved replies are dispatched through a durable outbox; ambiguous delivery is never retried automatically. Qualified enquiries become lead proposals; no lead row is created before staff approval. The operations runtime adds database-backed verified agency context, an explicit public/allowlist customer access policy, CRM lead/pipeline read commands, approval-gated follow-up proposals and an admin-controlled agency knowledge lifecycle.
+The existing Telegram ingestion, message persistence, contextual agent and Cloud Tasks worker remain in place. Customer replies are drafts until approved by active staff. Provisioned staff use Telegram `/inbox`, `/approve` and `/reject` commands. Approved replies are dispatched through a durable outbox; ambiguous delivery is never retried automatically. Qualified enquiries become lead proposals; no lead row is created before staff approval. The operations runtime adds database-backed verified agency context, an explicit public/allowlist customer access policy, CRM lead/pipeline read commands, approval-gated follow-up and opportunity proposals, an admin-controlled agency knowledge lifecycle and bounded model-generated action proposals. The model can propose opportunity/follow-up actions, but the backend stores them as approval requests and never executes model-originated CRM writes directly.
 
 ## Repository state
 
@@ -88,6 +88,7 @@ Approval rules:
 - `/leads [status]`, `/lead <id>`, `/pipeline`, `/followups`: admin/sales CRM reads.
 - `/propose-followup <lead-id> <ISO-8601-with-timezone> | <description>`: creates an approval request, not a follow-up.
 - `/propose-opportunity <lead-id> | <title> | <amount> [KES]`: creates an approval request, not an opportunity.
+- Gemini can also propose opportunity/follow-up actions when the customer explicitly provides the necessary details; the backend validates and queues these for staff approval.
 - `/propose-knowledge <category> | <question> | <answer> | <source>`: saves unverified knowledge as a draft.
 - `/knowledge`: shows verified knowledge; admins also see drafts.
 - `/verify-knowledge <id>` and `/archive-knowledge <id>`: admin-only knowledge lifecycle actions. Every change is audited.
