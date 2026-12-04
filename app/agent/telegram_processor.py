@@ -18,10 +18,12 @@ class TelegramConversationProcessor:
         database: Database,
         agent: LeadQualificationAgent,
         telegram: TelegramClient,
+        allowed_user_id: int,
     ) -> None:
         self._database = database
         self._agent = agent
         self._telegram = telegram
+        self._allowed_user_id = allowed_user_id
 
     async def process_update(self, update_id: str) -> str | None:
         async with self._database.sessions() as session:
@@ -44,6 +46,7 @@ class TelegramConversationProcessor:
             or message.chat.type != "private"
             or message.from_user is None
             or message.from_user.is_bot
+            or message.from_user.id != self._allowed_user_id
             or message.text is None
             or not message.text.strip()
         ):
