@@ -220,7 +220,9 @@ class StaffTelegramHandler:
     @staticmethod
     def _require_sales(role: str) -> None:
         if role not in {"admin", "sales_manager", "sales"}:
-            raise StaffAuthorizationError("Only sales staff and sales managers can access CRM operations.")
+            raise StaffAuthorizationError(
+                "Only sales staff and sales managers can access CRM operations."
+            )
 
     async def _visible_staff_ids(self, session, staff) -> list[str] | None:
         if staff.role == "admin":
