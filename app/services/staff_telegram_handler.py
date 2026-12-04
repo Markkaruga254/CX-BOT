@@ -1,10 +1,20 @@
 import re
-from datetime import UTC
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
+from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.db.database import Database
-from app.db.models import ApprovalRequest, ReplyDraft
+from app.db.models import (
+    AgencyKnowledge,
+    ApprovalRequest,
+    AuditEvent,
+    FollowUp,
+    Lead,
+    Opportunity,
+    ReplyDraft,
+)
 from app.db.repository import ConversationRepository
 from app.integrations.telegram import TelegramUpdate
 from app.services.approval_service import (
@@ -51,6 +61,47 @@ class StaffTelegramHandler:
                     return self._help_text()
                 if command == "/inbox":
                     return await self._inbox(session, staff.role)
+                if command == "/leads":
+                    self._require_sales(staff.role)
+                    return await self._leads(session, parts[1] if len(parts) > 1 else None)
+                if command == "/lead":
+                    self._require_sales(staff.role)
+                    if len(parts) != 2:
+                        return "Usage: /lead <lead-id>"
+                    return await self._lead_detail(session, parts[1])
+                if command == "/pipeline":
+                    self._require_sales(staff.role)
+                    return await self._pipeline(session)
+                if command == "/followups":
+                    self._require_sales(staff.role)
+                    return await self._followups(session)
+                if command == "/knowledge":
+                    return await self._knowledge(session, staff.role)
+                if command == "/propose-knowledge":
+                    self._require_sales(staff.role)
+                    return await self._propose_knowledge(session, staff, message.text)
+                if command == "/verify-knowledge":
+                    if staff.role != "admin":
+                        raise StaffAuthorizationError(
+                            "Only admin staff can verify agency knowledge."
+                        )
+                    if len(parts) != 2:
+                        return "Usage: /verify-knowledge <knowledge-id>"
+                    return await self._verify_knowledge(session, staff, parts[1])
+                if command == "/archive-knowledge":
+                    if staff.role != "admin":
+                        raise StaffAuthorizationError(
+                            "Only admin staff can archive agency knowledge."
+                        )
+                    if len(parts) != 2:
+                        return "Usage: /archive-knowledge <knowledge-id>"
+                    return await self._archive_knowledge(session, staff, parts[1])
+                if command == "/propose-followup":
+                    self._require_sales(staff.role)
+                    return await self._propose_followup(session, staff, message.text)
+                if command == "/propose-opportunity":
+                    self._require_sales(staff.role)
+                    return await self._propose_opportunity(session, staff, message.text)
                 if command == "/approve":
                     if len(parts) != 2:
                         return "Usage: /approve <request-id>"
@@ -131,6 +182,11 @@ class StaffTelegramHandler:
                 name = request.payload.get("contact_name") or "Unknown contact"
                 service = request.payload.get("service_interest") or "Service not specified"
                 detail += f" — {name}: {self._preview(service)}"
+            elif request.action_type == "follow_up.create":
+                due = request.payload.get("due_at", "No due date")
+                detail += f" — {self._preview(request.payload.get('description', ''))} ({due})"
+            elif request.action_type.startswith("opportunity."):
+                detail += f" — {self._preview(request.payload.get('title', 'Opportunity'))}"
             created = request.created_at
             if created.tzinfo is None:
                 created = created.replace(tzinfo=UTC)
@@ -161,6 +217,371 @@ class StaffTelegramHandler:
         return matches[0]
 
     @staticmethod
+    def _require_sales(role: str) -> None:
+        if role not in {"admin", "sales"}:
+            raise StaffAuthorizationError("Only admin or sales staff can access CRM operations.")
+
+    async def _leads(self, session, status_filter: str | None) -> str:
+        allowed = {"new", "contacted", "qualified", "disqualified", "converted"}
+        query = select(Lead).order_by(Lead.updated_at.desc()).limit(10)
+        if status_filter:
+            if status_filter not in allowed:
+                return "Invalid lead status. Use: " + ", ".join(sorted(allowed))
+            query = query.where(Lead.status == status_filter)
+        leads = (await session.scalars(query)).all()
+        if not leads:
+            return "No leads found."
+        lines = ["Latest leads:"]
+        for lead in leads:
+            name = lead.contact_name or lead.business_name or "Unnamed lead"
+            service = lead.service_interest or "Service not specified"
+            lines.append(
+                f"{lead.id[:8]} · {self._preview(name, 45)} — "
+                f"{self._preview(service, 55)} [{lead.status}]"
+            )
+        lines.append("Use /lead <id> for details.")
+        return "\n".join(lines)[:3800]
+
+    async def _lead_detail(self, session, prefix: str) -> str:
+        lead = await self._find_lead(session, prefix)
+        opportunities = (
+            await session.scalars(
+                select(Opportunity).where(Opportunity.lead_id == lead.id)
+            )
+        ).all()
+        followups = (
+            await session.scalars(
+                select(FollowUp)
+                .where(FollowUp.lead_id == lead.id, FollowUp.status == "pending")
+                .order_by(FollowUp.due_at.asc())
+                .limit(5)
+            )
+        ).all()
+        lines = [
+            f"Lead {lead.id[:8]} — {lead.status}",
+            f"Contact: {lead.contact_name or 'Not provided'}",
+            f"Business: {lead.business_name or 'Not provided'}",
+            f"Phone: {lead.contact_phone or 'Not provided'}",
+            f"Email: {lead.contact_email or 'Not provided'}",
+            f"Service: {lead.service_interest or 'Not provided'}",
+            f"Budget: {lead.budget_range or 'Not provided'}",
+            f"Timeline: {lead.timeline or 'Not provided'}",
+            f"Source: {lead.source_channel}",
+            f"Summary: {self._preview(lead.summary, 500)}",
+            f"Opportunities: {len(opportunities)}",
+            f"Pending follow-ups: {len(followups)}",
+        ]
+        for item in followups:
+            due = item.due_at.replace(tzinfo=UTC) if item.due_at.tzinfo is None else item.due_at
+            lines.append(
+                f"- {due.strftime('%d %b %Y %H:%M UTC')}: "
+                f"{self._preview(item.description)}"
+            )
+        return "\n".join(lines)[:3800]
+
+    async def _pipeline(self, session) -> str:
+        lead_rows = (
+            await session.execute(
+                select(Lead.status, func.count(Lead.id)).group_by(Lead.status)
+            )
+        ).all()
+        opportunity_rows = (
+            await session.execute(
+                select(Opportunity.stage, func.count(Opportunity.id)).group_by(
+                    Opportunity.stage
+                )
+            )
+        ).all()
+        lead_total = sum(count for _, count in lead_rows)
+        opportunity_total = sum(count for _, count in opportunity_rows)
+        lines = [
+            "Agency pipeline",
+            f"Leads: {lead_total}",
+            *[f"- {status}: {count}" for status, count in lead_rows],
+            f"Opportunities: {opportunity_total}",
+            *[f"- {stage}: {count}" for stage, count in opportunity_rows],
+        ]
+        return "\n".join(lines)
+
+    async def _followups(self, session) -> str:
+        rows = (
+            await session.execute(
+                select(FollowUp, Lead)
+                .join(Lead, Lead.id == FollowUp.lead_id)
+                .where(FollowUp.status == "pending")
+                .order_by(FollowUp.due_at.asc())
+                .limit(10)
+            )
+        ).all()
+        if not rows:
+            return "No pending follow-ups."
+        lines = ["Upcoming follow-ups:"]
+        for follow_up, lead in rows:
+            due = follow_up.due_at
+            if due.tzinfo is None:
+                due = due.replace(tzinfo=UTC)
+            name = lead.contact_name or lead.business_name or lead.id[:8]
+            lines.append(
+                f"{follow_up.id[:8]} · {name} · "
+                f"{due.strftime('%d %b %Y %H:%M UTC')} — "
+                f"{self._preview(follow_up.description)}"
+            )
+        return "\n".join(lines)[:3800]
+
+    async def _knowledge(self, session, role: str) -> str:
+        query = select(AgencyKnowledge).where(
+            AgencyKnowledge.verification_status == "verified"
+        )
+        if role == "admin":
+            query = select(AgencyKnowledge).where(
+                AgencyKnowledge.verification_status.in_(["verified", "draft"])
+            )
+        records = (
+            await session.scalars(
+                query.order_by(AgencyKnowledge.updated_at.desc()).limit(15)
+            )
+        ).all()
+        if not records:
+            return "No agency knowledge records are available."
+        lines = ["Agency knowledge:"]
+        for item in records:
+            lines.append(
+                f"{item.id[:8]} · [{item.verification_status}] {item.category}: "
+                f"{self._preview(item.question, 90)}"
+            )
+        if role == "admin":
+            lines.append("Use /verify-knowledge <id> or /archive-knowledge <id>.")
+        return "\n".join(lines)[:3800]
+
+    async def _propose_knowledge(self, session, staff, command_text: str) -> str:
+        fields = [part.strip() for part in command_text.partition(" ")[2].split("|")]
+        if len(fields) != 4 or not all(fields):
+            return (
+                "Usage: /propose-knowledge <category> | <question> | "
+                "<answer> | <source reference>"
+            )
+        category, question, answer, source = fields
+        if len(category) > 120 or len(question) > 2000 or len(answer) > 5000:
+            raise ValueError("Knowledge fields exceed their allowed length.")
+        record = AgencyKnowledge(
+            id=str(uuid4()),
+            category=category,
+            question=question,
+            answer=answer,
+            source_reference=source[:500],
+            verification_status="draft",
+        )
+        session.add(record)
+        await session.flush()
+        session.add(
+            AuditEvent(
+                id=str(uuid4()),
+                actor_type="staff",
+                actor_staff_id=staff.id,
+                action="agency_knowledge.proposed",
+                entity_type="agency_knowledge",
+                entity_id=record.id,
+                after_state={"verification_status": "draft", "category": category},
+                metadata_json={"source_reference": record.source_reference},
+            )
+        )
+        await session.commit()
+        return (
+            f"Knowledge draft {record.id[:8]} saved. An admin must verify its source "
+            "before Gemini can use it."
+        )
+
+    async def _verify_knowledge(self, session, staff, prefix: str) -> str:
+        record = await self._find_knowledge(session, prefix)
+        if record.verification_status != "draft":
+            raise ValueError("Only draft knowledge can be verified.")
+        now = datetime.now(UTC)
+        record.verification_status = "verified"
+        record.verified_by_staff_id = staff.id
+        record.verified_at = now
+        record.updated_at = now
+        session.add(
+            AuditEvent(
+                id=str(uuid4()),
+                actor_type="staff",
+                actor_staff_id=staff.id,
+                action="agency_knowledge.verified",
+                entity_type="agency_knowledge",
+                entity_id=record.id,
+                before_state={"verification_status": "draft"},
+                after_state={"verification_status": "verified"},
+                metadata_json={"source_reference": record.source_reference},
+            )
+        )
+        await session.commit()
+        return f"Knowledge {record.id[:8]} verified and available to the agent."
+
+    async def _archive_knowledge(self, session, staff, prefix: str) -> str:
+        record = await self._find_knowledge(session, prefix)
+        if record.verification_status == "archived":
+            raise ValueError("Knowledge is already archived.")
+        previous = record.verification_status
+        record.verification_status = "archived"
+        record.updated_at = datetime.now(UTC)
+        session.add(
+            AuditEvent(
+                id=str(uuid4()),
+                actor_type="staff",
+                actor_staff_id=staff.id,
+                action="agency_knowledge.archived",
+                entity_type="agency_knowledge",
+                entity_id=record.id,
+                before_state={"verification_status": previous},
+                after_state={"verification_status": "archived"},
+            )
+        )
+        await session.commit()
+        return f"Knowledge {record.id[:8]} archived and removed from agent context."
+
+    async def _find_knowledge(self, session, prefix: str) -> AgencyKnowledge:
+        if not re.fullmatch(r"[0-9a-fA-F-]{8,36}", prefix):
+            raise ValueError("Knowledge ID must be at least 8 hexadecimal characters.")
+        matches = (
+            await session.scalars(
+                select(AgencyKnowledge).where(AgencyKnowledge.id.like(f"{prefix}%"))
+            )
+        ).all()
+        if not matches:
+            raise LookupError("Agency knowledge record was not found.")
+        if len(matches) > 1:
+            raise ValueError("Knowledge ID prefix is ambiguous; use more characters.")
+        return matches[0]
+
+    async def _propose_followup(self, session, staff, command_text: str) -> str:
+        left, separator, description = command_text.partition("|")
+        parts = left.strip().split()
+        if not separator or len(parts) != 3 or not description.strip():
+            return (
+                "Usage: /propose-followup <lead-id> <ISO-8601-with-timezone> | "
+                "<description>"
+            )
+        lead = await self._find_lead(session, parts[1])
+        try:
+            due_at = datetime.fromisoformat(parts[2])
+        except ValueError as exc:
+            raise ValueError("Due date must be ISO-8601, including a timezone.") from exc
+        if due_at.tzinfo is None:
+            raise ValueError("Due date must include a timezone, for example +03:00.")
+        due_at = due_at.astimezone(UTC)
+        if due_at <= datetime.now(UTC):
+            raise ValueError("Follow-up due date must be in the future.")
+        payload = {
+            "lead_id": lead.id,
+            "description": description.strip()[:1000],
+            "due_at": due_at.isoformat(),
+            "assigned_to_staff_id": staff.id,
+        }
+        payload_hash = ApprovalService._hash_payload(payload)
+        request_id = str(uuid4())
+        request = ApprovalRequest(
+            id=request_id,
+            action_type="follow_up.create",
+            status="pending",
+            target_type="follow_up",
+            target_id=None,
+            idempotency_key=f"follow_up.create:{request_id}",
+            payload=payload,
+            payload_hash=payload_hash,
+            requested_by_staff_id=staff.id,
+        )
+        session.add(request)
+        session.add(
+            AuditEvent(
+                id=str(uuid4()),
+                actor_type="staff",
+                actor_staff_id=staff.id,
+                action="follow_up.approval_requested",
+                entity_type="lead",
+                entity_id=lead.id,
+                approval_request_id=request_id,
+                after_state={"status": "pending", "due_at": due_at.isoformat()},
+                metadata_json={"description": payload["description"]},
+            )
+        )
+        await session.commit()
+        return (
+            f"Follow-up proposal {request_id[:8]} submitted for staff approval. "
+            "Use /inbox to review it."
+        )
+
+    async def _propose_opportunity(self, session, staff, command_text: str) -> str:
+        fields = [part.strip() for part in command_text.partition(" ")[2].split("|")]
+        if len(fields) != 3 or not all(fields):
+            return (
+                "Usage: /propose-opportunity <lead-id> | <title> | "
+                "<amount> [KES]"
+            )
+        lead = await self._find_lead(session, fields[0])
+        title = fields[1][:255]
+        amount_parts = fields[2].split()
+        if len(amount_parts) not in {1, 2}:
+            raise ValueError("Amount must be a number optionally followed by a currency code.")
+        try:
+            amount = Decimal(amount_parts[0])
+        except InvalidOperation as exc:
+            raise ValueError("Opportunity amount must be a valid number.") from exc
+        if not amount.is_finite() or amount < 0 or amount > Decimal("9999999999.99"):
+            raise ValueError("Opportunity amount is outside the allowed range.")
+        currency = amount_parts[1].upper() if len(amount_parts) == 2 else "KES"
+        if not re.fullmatch(r"[A-Z]{3}", currency):
+            raise ValueError("Currency must be a three-letter ISO code.")
+        payload = {
+            "lead_id": lead.id,
+            "title": title,
+            "service_name": lead.service_interest,
+            "amount": str(amount),
+            "currency": currency,
+            "stage": "discovery",
+        }
+        request_id = str(uuid4())
+        request = ApprovalRequest(
+            id=request_id,
+            action_type="opportunity.create",
+            status="pending",
+            target_type="opportunity",
+            idempotency_key=f"opportunity.create:{request_id}",
+            payload=payload,
+            payload_hash=ApprovalService._hash_payload(payload),
+            requested_by_staff_id=staff.id,
+        )
+        session.add(request)
+        session.add(
+            AuditEvent(
+                id=str(uuid4()),
+                actor_type="staff",
+                actor_staff_id=staff.id,
+                action="opportunity.approval_requested",
+                entity_type="lead",
+                entity_id=lead.id,
+                approval_request_id=request_id,
+                after_state={"status": "pending", "title": title},
+                metadata_json={"amount": str(amount), "currency": currency},
+            )
+        )
+        await session.commit()
+        return (
+            f"Opportunity proposal {request_id[:8]} submitted for staff approval. "
+            "Use /inbox to review it."
+        )
+
+    async def _find_lead(self, session, prefix: str) -> Lead:
+        if not re.fullmatch(r"[0-9a-fA-F-]{8,36}", prefix):
+            raise ValueError("Lead ID must be at least 8 hexadecimal characters.")
+        matches = (
+            await session.scalars(select(Lead).where(Lead.id.like(f"{prefix}%")))
+        ).all()
+        if not matches:
+            raise LookupError("Lead was not found.")
+        if len(matches) > 1:
+            raise ValueError("Lead ID prefix is ambiguous; use more characters.")
+        return matches[0]
+
+    @staticmethod
     def _preview(value: str, limit: int = 110) -> str:
         normalized = " ".join(value.split())
         return normalized if len(normalized) <= limit else normalized[: limit - 1] + "…"
@@ -172,5 +593,15 @@ class StaffTelegramHandler:
             "/inbox — list approvals assigned to your role\n"
             "/approve <id> — approve a CRM action or customer reply\n"
             "/reject <id> <reason> — reject with an audit reason\n"
+            "/leads [status] — list leads (admin/sales)\n"
+            "/lead <id> — inspect a lead (admin/sales)\n"
+            "/pipeline — view pipeline totals (admin/sales)\n"
+            "/followups — list pending follow-ups (admin/sales)\n"
+            "/propose-followup <lead-id> <ISO-8601> | <description> — request a follow-up\n"
+            "/propose-opportunity <lead-id> | <title> | <amount> [KES]\n"
+            "/knowledge — list verified knowledge (admin also sees drafts)\n"
+            "/propose-knowledge <category> | <question> | <answer> | <source>\n"
+            "/verify-knowledge <id> — admin verifies a source\n"
+            "/archive-knowledge <id> — admin archives a fact\n"
             "/help — show these commands"
         )

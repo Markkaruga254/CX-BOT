@@ -8,12 +8,13 @@ class FakeConversationalProvider:
     def __init__(self):
         self.calls = []
 
-    async def respond(self, *, message, previous_state, history):
+    async def respond(self, *, message, previous_state, history, agency_context=None):
         self.calls.append(
             {
                 "message": message,
                 "previous_state": previous_state,
                 "history": history,
+                "agency_context": agency_context,
             }
         )
         if "services" in message.lower():
@@ -83,6 +84,7 @@ async def test_different_questions_get_contextual_responses():
     assert "awareness" in services.reply
     assert "lead generation" in leads.reply
     assert len(provider.calls) == 2
+    assert provider.calls[0]["agency_context"] is None
 
 
 @pytest.mark.asyncio

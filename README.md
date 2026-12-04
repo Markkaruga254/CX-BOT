@@ -17,7 +17,7 @@ CX-BOT connects customer conversations on Telegram to a verified agency profile.
 
 1. A prospect messages the agency through Telegram.
 2. The webhook authenticates and durably stores the update; Cloud Tasks dispatches it to the worker.
-3. The agent loads recent conversation history, known qualification facts and the approved agency profile.
+3. The agent loads recent conversation history, known qualification facts, active agency services and verified agency knowledge.
 4. Gemini drafts a contextual customer response and extracts new lead facts in one structured response.
 5. The backend merges facts and persists qualification state with the conversation.
 6. The reply is stored as a staff-reviewable draft; it is not sent automatically.
@@ -31,6 +31,11 @@ CX-BOT connects customer conversations on Telegram to a verified agency profile.
 - Contextual customer-response drafts and structured fact extraction in one model call.
 - Native PostgreSQL lead, opportunity, follow-up, campaign, agency-service and knowledge schema, introduced through reviewed Alembic migrations.
 - Staff Telegram inbox, role-checked approvals, exact-payload review, transactional reply outbox and audit events.
+- Database-backed verified agency services and knowledge supplied to Gemini at runtime.
+- Configurable allowlist/public customer access mode; allowlist remains the safe default.
+- Staff CRM operations: lead search/detail, pipeline summary, follow-up list and approval-gated follow-up proposals.
+- Staff-managed agency knowledge lifecycle: propose, admin-verify and archive knowledge; only verified facts reach Gemini.
+- Bounded Gemini action proposals for opportunities and follow-ups, persisted as approval requests rather than executed directly.
 - Multi-turn qualification state that preserves previously known facts.
 - Explicit /start and /help welcome handling.
 - Configurable AGENCY_PROFILE containing verified agency knowledge.
@@ -43,7 +48,7 @@ Set AGENCY_PROFILE on the staging service to the approved agency services, targe
 
 ## Qualification policy
 
-An enquiry is considered qualified when service interest, a contact name or phone, a timeline and buying intent are all present. Qualification is stored with the conversation for staff review. CRM synchronization and automated follow-ups are not part of this milestone.
+An enquiry is considered qualified when service interest, a contact name or phone, a timeline and buying intent are all present. Qualification is stored with the conversation for staff review. A qualified enquiry creates a lead approval proposal; staff approval creates the native lead. Admin/sales staff can inspect leads and pipeline state, propose opportunities and follow-ups for approval, and maintain agency knowledge through an admin verification workflow. Automated reminder delivery and a web CRM dashboard remain future milestones.
 
 ## Development
 
@@ -70,4 +75,4 @@ See docs/STAGING_DEPLOYMENT.md and docs/cloud-tasks-setup.md for the active stag
 
 ## Roadmap
 
-The PostgreSQL lead-management foundation, staff Telegram inbox and approved-reply outbox are implemented on the feature branch. CRM search, campaign-to-revenue reporting, automated follow-up delivery and controlled staging rollout remain subsequent milestones. Do not represent unimplemented capabilities as live until verified.
+The PostgreSQL lead-management foundation, staff Telegram inbox and approved-reply outbox are implemented on the feature branch. Campaign attribution, automated follow-up reminders, staff provisioning UI, CRM dashboard and controlled staging rollout remain subsequent milestones. Do not represent unimplemented capabilities as live until verified.

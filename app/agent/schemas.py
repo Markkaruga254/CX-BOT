@@ -1,3 +1,5 @@
+from datetime import datetime
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
@@ -9,6 +11,7 @@ class QualificationExtraction(BaseModel):
     contact_name: str | None = None
     business_name: str | None = None
     contact_phone: str | None = None
+    contact_email: str | None = None
     service_interest: str | None = None
     budget_range: str | None = None
     timeline: str | None = None
@@ -18,11 +21,35 @@ class QualificationExtraction(BaseModel):
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
 
 
+class AgentActionProposal(BaseModel):
+    """A bounded action suggestion; backend policy still requires staff approval."""
+
+    action_type: Literal["opportunity.create", "follow_up.create"]
+    title: str | None = Field(default=None, max_length=255)
+    service_name: str | None = Field(default=None, max_length=255)
+    amount: Decimal | None = Field(default=None, ge=0, le=9999999999.99)
+    currency: str = Field(default="KES", pattern=r"^[A-Z]{3}$")
+    due_at: datetime | None = None
+    description: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def validate_action_payload(self) -> "AgentActionProposal":
+        if self.action_type == "opportunity.create" and not self.title:
+            raise ValueError("Opportunity proposals require a title.")
+        if self.action_type == "follow_up.create":
+            if not self.description or self.due_at is None:
+                raise ValueError("Follow-up proposals require a description and due date.")
+            if self.due_at.tzinfo is None or self.due_at.utcoffset() is None:
+                raise ValueError("Follow-up due dates must include a timezone.")
+        return self
+
+
 class AgentTurn(BaseModel):
-    """One customer-facing answer plus the facts extracted from that turn."""
+    """One customer-facing answer, extracted facts and bounded action proposals."""
 
     reply: str = Field(min_length=1, max_length=1500)
     extraction: QualificationExtraction
+    actions: list[AgentActionProposal] = Field(default_factory=list, max_length=3)
 
 
 class ConversationMessage(BaseModel):
@@ -63,3 +90,4 @@ class QualificationResponse(BaseModel):
     reply: str
     qualification: QualificationState
     lead_id: str | None = None
+    actions: list[AgentActionProposal] = Field(default_factory=list, max_length=3)

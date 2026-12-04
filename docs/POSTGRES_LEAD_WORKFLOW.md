@@ -75,8 +75,10 @@ RLS is still disabled on the five pre-existing public conversation tables. Do no
 ## Not included in this phase
 
 - Staff provisioning UI; initial staff members are provisioned through a trusted administrator process.
+- Campaign attribution capture and reporting.
+- Web-based CRM and agency knowledge management UI; the current operational controls are Telegram staff commands.
 - CRM search, pipeline dashboards and campaign-to-revenue reporting.
-- Automated follow-up delivery and reminder scheduling.
+- Automated follow-up delivery and reminder scheduling; staff can propose and approve follow-up records, but no reminder is sent automatically.
 - Automated reconciliation tooling for outbox rows marked `unknown`; those require manual confirmation before retry.
 - Cloud Run deployment, Secret Manager changes, Telegram agent activation or production rollout.
 

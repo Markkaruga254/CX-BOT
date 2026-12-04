@@ -5,13 +5,15 @@ CX-BOT is an AI-powered customer-experience and lead-intake agent for marketing 
 ## Per-message flow
 
 1. Receive and persist the Telegram update.
-2. Load the current qualification state and the most recent conversation messages.
-3. Pass the agency profile, recent conversation, known lead facts and latest customer message to Gemini.
-4. Gemini returns a customer-facing response and structured fact extraction in one response.
-5. The backend merges facts without erasing previously known values and derives qualification status.
-6. The backend persists qualification state with the conversation and creates a reply draft for staff review.
-7. When qualification is complete, the backend creates a lead-creation approval proposal. It does not create the lead until authorized staff approve the exact proposal.
-8. The processor never sends customer-facing replies automatically. Approval marks a draft ready for a separate dispatch/outbox workflow.
+2. Load the current qualification state and recent conversation messages.
+3. Load active agency services and verified agency knowledge from PostgreSQL. Draft and archived knowledge are excluded.
+4. Pass the verified agency context, recent conversation, known lead facts and latest customer message to Gemini.
+5. Gemini returns a contextual customer-facing response, structured fact extraction and up to three bounded action proposals in one response.
+6. The backend merges facts without erasing previously known values and derives qualification status.
+7. The backend persists qualification state with the conversation and creates a reply draft for staff review.
+8. When qualification is complete, the backend creates a lead-creation approval proposal. It does not create the lead until authorized staff approve the exact proposal.
+9. If an existing lead is associated with the conversation, bounded opportunity or follow-up proposals are converted into immutable approval requests. The backend validates dates and amounts; no CRM write occurs until staff approval.
+10. Approved replies are dispatched through the transactional outbox. The processor never sends unreviewed customer-facing replies automatically.
 
 The /start and /help commands return a deterministic welcome message and do not invoke Gemini.
 
@@ -35,4 +37,4 @@ Research, support and general information requests should be answered without fo
 
 ## Current limitations
 
-Native lead, opportunity, follow-up, campaign, agency-service and knowledge tables are introduced through reviewed Alembic migrations. Provisioned staff can use Telegram inbox commands to review and approve CRM proposals and customer reply drafts. Approved replies are dispatched through a transactional outbox; ambiguous delivery is not retried automatically. CRM search, pipeline dashboards, campaign-to-revenue reporting and automated follow-up delivery remain future work.
+Native lead, opportunity, follow-up, campaign, agency-service and knowledge tables are introduced through reviewed Alembic migrations. Only active services and verified knowledge records are supplied to Gemini; draft or archived records are excluded. Provisioned staff can use Telegram inbox commands to review and approve CRM proposals and customer reply drafts. Approved replies are dispatched through a transactional outbox; ambiguous delivery is not retried automatically. Staff can inspect leads and pipeline state and propose follow-ups; the follow-up is created only after approval. Staff can propose follow-ups, but creation remains approval-gated. Sales/admin staff can inspect leads and pipeline state. Sales can propose agency knowledge; only an admin can verify or archive it. Only active services and verified knowledge records are supplied to Gemini. Campaign attribution, automated follow-up reminders and a web CRM dashboard remain future work.

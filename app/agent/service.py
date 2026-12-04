@@ -13,7 +13,9 @@ class LeadQualificationAgent:
     def __init__(self, provider: QualificationProvider) -> None:
         self._provider = provider
 
-    async def handle(self, request: QualificationRequest) -> QualificationResponse:
+    async def handle(
+        self, request: QualificationRequest, *, agency_context: str | None = None
+    ) -> QualificationResponse:
         command = request.message.strip().split(maxsplit=1)[0].lower()
         if command in {"/start", "/help"}:
             state = QualificationState.model_validate(
@@ -32,14 +34,17 @@ class LeadQualificationAgent:
             )
 
         respond = getattr(self._provider, "respond", None)
+        actions = []
         if respond is not None:
             turn: AgentTurn = await respond(
                 message=request.message,
                 previous_state=request.previous_state,
                 history=request.history,
+                agency_context=agency_context,
             )
             extracted = turn.extraction
             reply = turn.reply
+            actions = turn.actions
         else:
             extracted = await self._provider.extract(
                 message=request.message,
@@ -80,4 +85,5 @@ class LeadQualificationAgent:
             reply=reply,
             qualification=state,
             lead_id=None,
+            actions=actions,
         )

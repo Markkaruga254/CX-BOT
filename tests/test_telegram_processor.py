@@ -483,3 +483,49 @@ async def test_staff_approval_command_dispatches_customer_reply_once():
             )) is None
     finally:
         await database.close()
+
+
+@pytest.mark.asyncio
+async def test_public_customer_mode_processes_non_allowlisted_customer():
+    database = Database("sqlite+aiosqlite:///:memory:")
+    await database.initialize()
+    update = TelegramUpdate.model_validate(
+        {
+            "update_id": 9921,
+            "message": {
+                "message_id": 921,
+                "date": 1796256000,
+                "from": {"id": 9921, "first_name": "Public Customer"},
+                "chat": {"id": 9921, "type": "private"},
+                "text": "I am looking for marketing support",
+            },
+        }
+    )
+    async with database.sessions() as session:
+        await ConversationRepository(session).record_telegram_update(update)
+    telegram = TelegramClient(
+        "test-token",
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200, json={"ok": True, "result": {"message_id": 1}}
+            )
+        ),
+    )
+    processor = TelegramConversationProcessor(
+        database=database,
+        agent=LeadQualificationAgent(FakeProvider()),
+        telegram=telegram,
+        allowed_user_id=None,
+        customer_access_mode="public",
+    )
+    try:
+        reply = await processor.process_update(str(update.update_id))
+        assert reply is not None
+        async with database.sessions() as session:
+            conversation = await session.scalar(
+                select(Conversation).where(Conversation.external_chat_id == "9921")
+            )
+            assert conversation is not None
+            assert await session.get(TelegramUpdateProcessing, "9921") is not None
+    finally:
+        await database.close()
