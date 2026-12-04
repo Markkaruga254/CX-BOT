@@ -17,7 +17,7 @@ from app.integrations.telegram import TelegramAPIError, TelegramClient
 
 
 class OutboundMessageDispatcher:
-    """Dispatch only staff-approved drafts through a durable, non-retrying outbox."""
+    """Dispatch autonomous or legacy staff-approved replies through a durable outbox."""
 
     def __init__(self, *, database: Database, telegram: TelegramClient) -> None:
         self._database = database
@@ -37,13 +37,19 @@ class OutboundMessageDispatcher:
 
             draft = await session.get(ReplyDraft, outbox.reply_draft_id)
             conversation = await session.get(Conversation, outbox.conversation_id)
-            approval = await session.get(ApprovalRequest, outbox.approval_request_id)
+            approval = (
+                await session.get(ApprovalRequest, outbox.approval_request_id)
+                if outbox.approval_request_id
+                else None
+            )
             if (
                 draft is None
                 or conversation is None
-                or approval is None
-                or draft.status != "approved"
-                or approval.status != "approved"
+                or draft.status not in {"queued", "approved"}
+                or (
+                    approval is not None
+                    and approval.status not in {"approved", "executed"}
+                )
             ):
                 outbox.status = "cancelled"
                 outbox.updated_at = datetime.now(UTC)
@@ -80,13 +86,20 @@ class OutboundMessageDispatcher:
             )
             outbox = await session.get(OutboundMessage, outbox_id)
             draft = await session.get(ReplyDraft, outbox.reply_draft_id)
-            approval = await session.get(ApprovalRequest, outbox.approval_request_id)
+            approval = (
+                await session.get(ApprovalRequest, outbox.approval_request_id)
+                if outbox.approval_request_id
+                else None
+            )
             if outbox.status != "sending":
                 return outbox.status
             if (
                 conversation is None
-                or draft.status != "approved"
-                or approval.status != "approved"
+                or draft.status not in {"queued", "approved"}
+                or (
+                    approval is not None
+                    and approval.status not in {"approved", "executed"}
+                )
                 or self._timestamp(conversation.updated_at)
                 != self._timestamp(draft.conversation_updated_at)
             ):
@@ -95,7 +108,7 @@ class OutboundMessageDispatcher:
                 if draft.status == "approved":
                     draft.status = "stale"
                     draft.updated_at = datetime.now(UTC)
-                if approval.status == "approved":
+                if approval is not None and approval.status == "approved":
                     approval.status = "stale"
                     approval.updated_at = datetime.now(UTC)
                 await session.commit()
@@ -157,14 +170,15 @@ class OutboundMessageDispatcher:
             draft.status = "sent"
             draft.sent_message_id = message_id
             draft.updated_at = now
-            approval.status = "executed"
-            approval.executed_at = now
-            approval.updated_at = now
-            approval.execution_result = {
-                **(approval.execution_result or {}),
-                "telegram_message_id": message_id,
-                "delivered_at": now.isoformat(),
-            }
+            if approval is not None:
+                approval.status = "executed"
+                approval.executed_at = now
+                approval.updated_at = now
+                approval.execution_result = {
+                    **(approval.execution_result or {}),
+                    "telegram_message_id": message_id,
+                    "delivered_at": now.isoformat(),
+                }
             session.add(
                 AuditEvent(
                     id=str(uuid4()),
@@ -172,7 +186,7 @@ class OutboundMessageDispatcher:
                     action="reply.sent",
                     entity_type="reply_draft",
                     entity_id=draft.id,
-                    approval_request_id=approval.id,
+                    approval_request_id=approval.id if approval is not None else None,
                     after_state={"status": "sent", "telegram_message_id": message_id},
                     metadata_json={"outbox_id": outbox.id},
                 )
@@ -186,7 +200,7 @@ class OutboundMessageDispatcher:
         *,
         outbox: OutboundMessage,
         draft: ReplyDraft,
-        approval: ApprovalRequest,
+        approval: ApprovalRequest | None,
         error: str,
         status: str,
     ) -> str:
@@ -196,7 +210,7 @@ class OutboundMessageDispatcher:
         outbox.updated_at = now
         draft.status = "failed"
         draft.updated_at = now
-        if status == "failed":
+        if status == "failed" and approval is not None:
             approval.status = "failed"
             approval.updated_at = now
         session.add(
@@ -206,7 +220,7 @@ class OutboundMessageDispatcher:
                 action=f"reply.delivery_{status}",
                 entity_type="reply_draft",
                 entity_id=draft.id,
-                approval_request_id=approval.id,
+                approval_request_id=approval.id if approval is not None else None,
                 after_state={"outbox_status": status, "error": error[:1000]},
                 metadata_json={"outbox_id": outbox.id},
             )
