@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """Add staff identity, team, session and conversation assignment primitives.
 
 Revision ID: 20261204_03
