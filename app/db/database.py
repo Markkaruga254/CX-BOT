@@ -21,6 +21,7 @@ class Database:
         "follow_ups",
         "reply_drafts",
         "approval_requests",
+        "outbound_messages",
         "audit_events",
     )
 
