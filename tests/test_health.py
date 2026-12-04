@@ -11,9 +11,12 @@ def test_health_endpoint_returns_ok() -> None:
     assert response.json() == {"status": "ok"}
 
 
-def test_readiness_endpoint_returns_ready() -> None:
+def test_readiness_endpoint_does_not_claim_ready_without_agent_runtime() -> None:
     with TestClient(app) as client:
         response = client.get("/ready")
 
-    assert response.status_code == 200
-    assert response.json() == {"status": "ready"}
+    assert response.status_code == 503
+    assert response.json()["detail"] in {
+        "Telegram agent is disabled",
+        "Telegram agent runtime is not fully initialized",
+    }
