@@ -83,9 +83,9 @@ class VertexQualificationProvider:
         context = previous_state.model_dump(exclude_none=True) if previous_state else {}
         local_now = datetime.now(ZoneInfo(self._agency_timezone)).isoformat()
         prompt = (
-            f"Current agency-local date/time ({self._agency_timezone}): {local_now}\\n\\n"
-            "Verified agency context (trusted database/configuration):\\n"
-            f"{agency_context or self._agency_profile}\\n\\n"
+            f"Current agency-local date/time ({self._agency_timezone}): {local_now}\n\n"
+            "Verified agency context (trusted database/configuration):\n"
+            f"{agency_context or self._agency_profile}\n\n"
             f"Known qualification facts (structured context):\n"
             f"{json.dumps(context, ensure_ascii=False)}\n\n"
             f"Recent conversation (oldest first):\n"
