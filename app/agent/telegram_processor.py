@@ -12,7 +12,7 @@ from app.db.repository import ConversationRepository
 from app.integrations.telegram import TelegramClient, TelegramUpdate
 from app.services.outbound_dispatcher import OutboundMessageDispatcher
 from app.services.staff_authentication import StaffLoginError
-from app.services.staff_portal_routing import is_staff_command, is_staff_portal_request
+from app.services.staff_portal_routing import is_staff_command
 from app.services.staff_telegram_handler import StaffTelegramHandler
 
 
