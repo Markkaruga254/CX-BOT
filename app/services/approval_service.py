@@ -5,6 +5,8 @@ from decimal import Decimal
 from uuid import uuid4
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import (
@@ -171,47 +173,63 @@ class ApprovalService:
     ) -> None:
         payload = request.payload
         conversation_id = payload["conversation_id"]
-        existing = await self._session.scalar(
+        lead_values = {
+            "id": str(uuid4()),
+            "conversation_id": conversation_id,
+            "contact_name": payload.get("contact_name"),
+            "business_name": payload.get("business_name"),
+            "contact_phone": payload.get("contact_phone"),
+            "contact_email": payload.get("contact_email"),
+            "service_interest": payload.get("service_interest"),
+            "budget_range": payload.get("budget_range"),
+            "timeline": payload.get("timeline"),
+            "location": payload.get("location"),
+            "intent": payload.get("intent") or "other",
+            "summary": payload.get("summary") or "",
+            "qualification_confidence": float(payload.get("confidence") or 0),
+            "status": "qualified",
+            "source_channel": payload.get("source_channel") or "telegram",
+        }
+        dialect = self._session.bind.dialect.name if self._session.bind else ""
+        if dialect == "postgresql":
+            statement = pg_insert(Lead).values(**lead_values).on_conflict_do_nothing(
+                index_elements=["conversation_id"]
+            )
+            result = await self._session.execute(statement)
+            created = result.rowcount == 1
+        elif dialect == "sqlite":
+            statement = sqlite_insert(Lead).values(**lead_values).on_conflict_do_nothing(
+                index_elements=["conversation_id"]
+            )
+            result = await self._session.execute(statement)
+            created = result.rowcount == 1
+        else:
+            existing = await self._session.scalar(
+                select(Lead).where(Lead.conversation_id == conversation_id)
+            )
+            created = existing is None
+            if created:
+                self._session.add(Lead(**lead_values))
+                await self._session.flush()
+
+        lead = await self._session.scalar(
             select(Lead).where(Lead.conversation_id == conversation_id)
         )
-        if existing is not None:
-            request.target_id = existing.id
-            request.status = "executed"
-            request.executed_at = datetime.now(UTC)
-            request.execution_result = {"lead_id": existing.id, "idempotent": True}
-            return
-
-        lead = Lead(
-            id=str(uuid4()),
-            conversation_id=conversation_id,
-            contact_name=payload.get("contact_name"),
-            business_name=payload.get("business_name"),
-            contact_phone=payload.get("contact_phone"),
-            contact_email=payload.get("contact_email"),
-            service_interest=payload.get("service_interest"),
-            budget_range=payload.get("budget_range"),
-            timeline=payload.get("timeline"),
-            location=payload.get("location"),
-            intent=payload.get("intent") or "other",
-            summary=payload.get("summary") or "",
-            qualification_confidence=float(payload.get("confidence") or 0),
-            status="qualified",
-            source_channel=payload.get("source_channel") or "telegram",
-        )
-        self._session.add(lead)
-        await self._session.flush()
+        if lead is None:
+            raise ApprovalError("Lead creation did not produce a durable lead record")
         request.target_id = lead.id
         request.status = "executed"
         request.executed_at = datetime.now(UTC)
-        request.execution_result = {"lead_id": lead.id}
-        self._audit(
-            staff=staff,
-            request=request,
-            action="lead.created",
-            entity_type="lead",
-            entity_id=lead.id,
-            after_state={"status": lead.status, "conversation_id": conversation_id},
-        )
+        request.execution_result = {"lead_id": lead.id, "idempotent": not created}
+        if created:
+            self._audit(
+                staff=staff,
+                request=request,
+                action="lead.created",
+                entity_type="lead",
+                entity_id=lead.id,
+                after_state={"status": lead.status, "conversation_id": conversation_id},
+            )
 
     async def _approve_lead_update(
         self, request: ApprovalRequest, staff: StaffMember
@@ -340,11 +358,23 @@ class ApprovalService:
         due_at = self._parse_datetime(payload.get("due_at"))
         if due_at is None:
             raise ApprovalError("A follow-up due date is required")
+        if due_at <= datetime.now(UTC):
+            raise ApprovalError("Follow-up due date must be in the future")
+        opportunity_id = payload.get("opportunity_id")
+        if opportunity_id is not None:
+            opportunity = await self._session.get(Opportunity, opportunity_id)
+            if opportunity is None or opportunity.lead_id != lead.id:
+                raise ApprovalError("Follow-up opportunity must belong to the selected lead")
+        assigned_to = payload.get("assigned_to_staff_id")
+        if assigned_to is not None:
+            assignee = await self._session.get(StaffMember, assigned_to)
+            if assignee is None or not assignee.is_active:
+                raise ApprovalError("Follow-up assignee must be active staff")
         follow_up = FollowUp(
             id=str(uuid4()),
             lead_id=lead.id,
-            opportunity_id=payload.get("opportunity_id"),
-            assigned_to_staff_id=payload.get("assigned_to_staff_id"),
+            opportunity_id=opportunity_id,
+            assigned_to_staff_id=assigned_to,
             description=payload["description"],
             due_at=due_at,
             status="pending",
