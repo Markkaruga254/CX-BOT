@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.agent.provider import VertexQualificationProvider
+from app.agent.provider import GeminiQualificationProvider
 from app.agent.service import LeadQualificationAgent
 from app.agent.telegram_processor import TelegramConversationProcessor
 from app.api.agent import router as agent_router
