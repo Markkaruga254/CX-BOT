@@ -4,14 +4,15 @@
 
 The staff portal uses an individually provisioned work email and Supabase Auth email OTP. A Telegram account is paired only after Supabase verifies the OTP. Telegram usernames are not used as identity.
 
-1. An administrator provisions a staff row with a unique `email`, `display_name`, `role`, and `is_active=true`.
-2. Configure the backend environment with `SUPABASE_URL` and `SUPABASE_ANON_KEY`. The anon key is used server-side only; never place a service-role key in Telegram or a client.
-3. Configure the Supabase Auth email template to send the six-digit `{{ .Token }}` value. The backend requests OTP with account creation disabled.
-4. In a private chat with the bot, send `/staff login work@example.com`.
-5. Enter the emailed code using `/staff verify 123456`.
-6. Use `/staff logout` to revoke the current staff sessions.
+1. An administrator provisions a Supabase Auth user for the staff member's work email (invite/create it through the trusted Supabase admin workflow).
+2. An administrator provisions a matching staff row with a unique `email`, `display_name`, `role`, and `is_active=true`.
+3. Configure the backend environment with `SUPABASE_URL` and `SUPABASE_ANON_KEY`. The anon key is used server-side only; never place a service-role key in Telegram or a client.
+4. Configure the Supabase Auth email template to send the six-digit `{{ .Token }}` value. The backend requests OTP with account creation disabled.
+5. In a private chat with the bot, send `/staff login work@example.com`.
+6. Enter the emailed code using `/staff verify 123456`.
+7. Use `/staff logout` to revoke the current staff sessions.
 
-The email must already belong to an active `staff_members` row. The bot does not create staff accounts or grant roles. A successful login creates a server-side session with a 12-hour maximum lifetime. Each staff operation still checks the active staff record and current role. Suspending a staff row immediately blocks access because active-staff lookup requires `is_active=true`.
+The email must already exist as both a Supabase Auth identity and an active `staff_members` row. OTP sign-in is requested with account creation disabled. The bot does not create staff accounts or grant roles. A successful login creates a server-side session with a 12-hour maximum lifetime. Each staff operation still checks the active staff record and current role. Suspending a staff row immediately blocks access because active-staff lookup requires `is_active=true`.
 
 Portal entry phrases such as `/admin`, `admin portal`, or `staff portal` only display the sign-in instructions; they do not grant access.
 
