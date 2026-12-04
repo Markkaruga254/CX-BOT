@@ -373,6 +373,7 @@ class ApprovalService:
         ):
             draft.status = "stale"
             request.status = "stale"
+            await self._session.commit()
             raise ApprovalError("Reply draft changed; a fresh review is required")
         draft.status = "approved"
         draft.reviewed_by_staff_id = staff.id
