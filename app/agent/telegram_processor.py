@@ -158,6 +158,9 @@ class TelegramConversationProcessor:
                     update_id=update_id,
                     qualification_state=result.qualification.model_dump(),
                     reply=result.reply,
+                    actions=[
+                        action.model_dump(mode="json") for action in result.actions
+                    ],
                 )
             return result.reply
         except Exception as exc:
