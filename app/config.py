@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     google_cloud_project: str | None = None
     google_cloud_location: str = "africa-south1"
     vertex_ai_model: str | None = None
+    gemini_api_key: SecretStr | None = None
+    gemini_model: str = "gemini-2.5-flash"
     agency_profile: str = (
         "You are the customer assistant for a marketing agency. "
         "Use only active services and verified agency knowledge supplied from the database. "
