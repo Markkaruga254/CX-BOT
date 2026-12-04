@@ -8,21 +8,26 @@ from app.integrations.erpnext_crm import CRMValidationError, ERPNextCRM
 
 
 class FakeERPNextClient:
-    def __init__(self, matches=None):
+    def __init__(self, matches=None, create_error=None):
         self.matches = matches or []
+        self.create_error = create_error
         self.created = []
+        self.filters = []
 
     async def list_docs(self, doctype, **kwargs):
         assert doctype == "Lead"
+        self.filters.append(kwargs.get("filters"))
         return self.matches
 
     async def create_doc(self, doctype, values):
         self.created.append((doctype, values))
+        if self.create_error:
+            raise self.create_error
         return {"name": f"{doctype.upper()}-0001"}
 
 
 @pytest.mark.asyncio
-async def test_qualified_lead_reuses_existing_lead_with_same_phone():
+async def test_qualified_lead_reuses_existing_lead_with_same_conversation_id():
     client = FakeERPNextClient(matches=[{"name": "CRM-LEAD-0007"}])
     crm = ERPNextCRM(client)
     qualification = QualificationState(
@@ -40,6 +45,7 @@ async def test_qualified_lead_reuses_existing_lead_with_same_phone():
 
     assert lead_id == "CRM-LEAD-0007"
     assert client.created == []
+    assert client.filters == [[["custom_cxbot_conversation_id", "=", "conversation-1"]]]
 
 
 @pytest.mark.asyncio
@@ -68,6 +74,7 @@ async def test_qualified_lead_uses_writable_erpnext_name_fields():
                 "first_name": "Amina",
                 "last_name": "Hassan",
                 "status": "Lead",
+                "custom_cxbot_conversation_id": "conversation-2",
                 "company_name": "Coast Traders",
                 "mobile_no": "+254700000001",
             },
@@ -105,6 +112,79 @@ async def test_unqualified_conversation_cannot_create_lead():
 
     with pytest.raises(CRMValidationError, match="Only qualified"):
         await crm.create_lead(conversation_id="conversation-3", qualification=qualification)
+
+
+
+@pytest.mark.asyncio
+async def test_lead_creation_recovers_from_unique_field_race():
+    client = FakeERPNextClient(
+        matches=[],
+        create_error=RuntimeError("duplicate unique field value"),
+    )
+    crm = ERPNextCRM(client)
+
+    async def find_after_race(conversation_id):
+        assert conversation_id == "conversation-race"
+        return {"name": "CRM-LEAD-0042"}
+
+    crm.find_lead_by_conversation_id = find_after_race
+
+    lead_id = await crm.create_lead(
+        conversation_id="conversation-race",
+        qualification=QualificationState(
+            contact_name="Amina",
+            service_interest="Social media marketing",
+            timeline="This month",
+            intent="buying",
+        ),
+    )
+
+    assert lead_id == "CRM-LEAD-0042"
+    assert len(client.created) == 1
+
+
+@pytest.mark.asyncio
+async def test_lead_creation_requires_conversation_id():
+    client = FakeERPNextClient()
+    crm = ERPNextCRM(client)
+
+    with pytest.raises(CRMValidationError, match="conversation ID is required"):
+        await crm.create_lead(
+            conversation_id=" ",
+            qualification=QualificationState(
+                contact_name="Amina",
+                service_interest="Social media marketing",
+                timeline="This month",
+                intent="buying",
+            ),
+        )
+
+    assert client.created == []
+
+
+@pytest.mark.asyncio
+async def test_duplicate_rows_for_unique_conversation_id_fail_closed():
+    client = FakeERPNextClient(
+        matches=[
+            {"name": "CRM-LEAD-0001"},
+            {"name": "CRM-LEAD-0002"},
+        ]
+    )
+    crm = ERPNextCRM(client)
+
+    with pytest.raises(CRMValidationError, match="multiple Leads"):
+        await crm.create_lead(
+            conversation_id="conversation-duplicate",
+            qualification=QualificationState(
+                contact_name="Amina",
+                service_interest="Social media marketing",
+                timeline="This month",
+                intent="buying",
+            ),
+        )
+
+    assert client.created == []
+
 
 
 @pytest.mark.asyncio
