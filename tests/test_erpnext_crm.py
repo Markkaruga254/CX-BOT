@@ -123,8 +123,14 @@ async def test_lead_creation_recovers_from_unique_field_race():
     )
     crm = ERPNextCRM(client)
 
+    lookup_count = 0
+
     async def find_after_race(conversation_id):
+        nonlocal lookup_count
         assert conversation_id == "conversation-race"
+        lookup_count += 1
+        if lookup_count == 1:
+            return None
         return {"name": "CRM-LEAD-0042"}
 
     crm.find_lead_by_conversation_id = find_after_race
