@@ -26,7 +26,7 @@ This handoff supersedes the older ERPNext/CRM integration notes. CX-BOT is now b
 - Google Secret Manager for runtime credentials.
 - Backend authorization and validation are authoritative; Gemini has no direct database or credential access.
 
-The existing Telegram ingestion, message persistence, contextual agent and Cloud Tasks worker remain in place. The processor now creates reply drafts rather than sending customer messages. Qualified enquiries become approval proposals; no lead row should be created before staff approval.
+The existing Telegram ingestion, message persistence, contextual agent and Cloud Tasks worker remain in place. Customer replies are drafts until approved by active staff. Provisioned staff use Telegram `/inbox`, `/approve` and `/reject` commands. Approved replies are dispatched through a durable outbox; ambiguous delivery is never retried automatically. Qualified enquiries become lead proposals; no lead row is created before staff approval.
 
 ## Repository state
 
@@ -62,7 +62,7 @@ Current observed rows: 2 conversations, 33 messages, 19 receipts, 19 processing 
 
 There is no existing Alembic migration history. The new migration chain first adopts the five existing tables with a check-first baseline migration that does not alter existing tables or data, then adds the native business tables.
 
-The new tables are backend-only. The migration revokes `anon` and `authenticated` privileges where those Supabase roles exist. Do not expose business tables through the Supabase Data API.
+The eleven new business tables are backend-only. The migration revokes `anon` and `authenticated` privileges where those Supabase roles exist. Do not expose business tables through the Supabase Data API.
 
 **RLS follow-up:** RLS is currently disabled on the five existing public tables. Verify the actual Cloud Run database role before changing their RLS configuration. The administrative SQL connection uses a `BYPASSRLS` role; that alone does not prove which role Cloud Run uses. Do not blindly enable RLS without matching policies.
 
@@ -70,7 +70,7 @@ The new tables are backend-only. The migration revokes `anon` and `authenticated
 
 See [POSTGRES_LEAD_WORKFLOW.md](POSTGRES_LEAD_WORKFLOW.md).
 
-The migration adds staff identities, campaigns, agency services and verified knowledge, leads, opportunities, follow-ups, reply drafts, approval requests and audit events.
+The migration adds staff identities, campaigns, agency services and verified knowledge, leads, opportunities, follow-ups, reply drafts, approval requests, outbound messages and audit events.
 
 Approval rules:
 
@@ -80,7 +80,7 @@ Approval rules:
 - Approval binds to a canonical payload hash; changed payloads are marked stale and must be reviewed again.
 - A new customer message makes older unreviewed reply drafts stale.
 - Approving a lead proposal creates the native lead record and audit event atomically.
-- Approving a reply draft only marks it ready for dispatch. It does not call Telegram; a transactional outbox and delivery reconciliation are a separate milestone.
+- Approving a reply draft creates an outbox row in the same transaction. The staff command dispatches it and records the Telegram message ID. Ambiguous delivery is marked `unknown` and must be manually checked before any retry.
 
 ## Safety rules
 
