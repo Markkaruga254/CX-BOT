@@ -581,3 +581,111 @@ async def test_outbox_marks_ambiguous_delivery_unknown_without_retry():
             assert approval.status == "approved"
     finally:
         await database.close()
+
+
+@pytest.mark.asyncio
+async def test_outbox_cancels_approved_reply_if_customer_writes_again():
+    import httpx
+
+    from app.db.database import Database
+    from app.integrations.telegram import TelegramClient, TelegramUpdate
+    from app.db.repository import ConversationRepository
+    from app.services.outbound_dispatcher import OutboundMessageDispatcher
+
+    database = Database("sqlite+aiosqlite:///:memory:")
+    await database.initialize()
+    now = datetime.now(UTC)
+    async with database.sessions() as session:
+        conversation = Conversation(
+            id=str(uuid4()),
+            channel="telegram",
+            external_chat_id="88",
+            status="open",
+            qualification_state={},
+            updated_at=now,
+        )
+        staff = StaffMember(
+            id=str(uuid4()),
+            telegram_user_id=7288,
+            display_name="Sales reviewer",
+            role="sales",
+            is_active=True,
+        )
+        session.add_all([conversation, staff])
+        await session.flush()
+        draft = ReplyDraft(
+            id=str(uuid4()),
+            conversation_id=conversation.id,
+            source_update_id="9288",
+            body="Earlier answer",
+            status="pending",
+            conversation_updated_at=now,
+        )
+        session.add(draft)
+        await session.flush()
+        payload = {
+            "draft_id": draft.id,
+            "conversation_id": conversation.id,
+            "source_update_id": "9288",
+            "body": draft.body,
+            "conversation_updated_at": now.isoformat(),
+        }
+        approval = ApprovalRequest(
+            id=str(uuid4()),
+            action_type="reply.send",
+            status="pending",
+            target_type="reply_draft",
+            target_id=draft.id,
+            conversation_id=conversation.id,
+            reply_draft_id=draft.id,
+            idempotency_key="reply.send:9288",
+            payload=payload,
+            payload_hash=ApprovalService._hash_payload(payload),
+        )
+        session.add(approval)
+        await session.commit()
+        reviewed = await ApprovalService(session).review(
+            request_id=approval.id,
+            telegram_user_id=7288,
+            approve=True,
+        )
+        outbox_id = reviewed.execution_result["outbox_id"]
+
+    newer_update = TelegramUpdate.model_validate(
+        {
+            "update_id": 9289,
+            "message": {
+                "message_id": 9289,
+                "date": 1796256060,
+                "from": {"id": 88, "first_name": "Customer"},
+                "chat": {"id": 88, "type": "private"},
+                "text": "Actually, I have one more question.",
+            },
+        }
+    )
+    async with database.sessions() as session:
+        await ConversationRepository(session).record_telegram_update(newer_update)
+
+    attempts = []
+    telegram = TelegramClient(
+        "test-token",
+        transport=httpx.MockTransport(
+            lambda request: (
+                attempts.append(request)
+                or httpx.Response(200, json={"ok": True, "result": {"message_id": 88}})
+            )
+        ),
+    )
+    dispatcher = OutboundMessageDispatcher(database=database, telegram=telegram)
+    try:
+        assert await dispatcher.dispatch(outbox_id) == "cancelled"
+        assert attempts == []
+        async with database.sessions() as session:
+            draft = await session.get(ReplyDraft, approval.reply_draft_id)
+            request = await session.get(ApprovalRequest, approval.id)
+            outbox = await session.get(OutboundMessage, outbox_id)
+            assert draft.status == "stale"
+            assert request.status == "stale"
+            assert outbox.status == "cancelled"
+    finally:
+        await database.close()
