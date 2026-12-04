@@ -91,8 +91,22 @@ class TelegramConversationProcessor:
             return None
 
         update_id = str(update.update_id)
-        if message.text.strip().lower().startswith("/staff"):
-            if self._staff_authentication is None:
+        normalized_text = message.text.strip().lower()
+        is_staff_command = normalized_text.startswith("/staff")
+        is_staff_portal_request = (
+            normalized_text in {"/admin", "/portal"}
+            or "admin portal" in normalized_text
+            or "staff portal" in normalized_text
+            or "staff dashboard" in normalized_text
+        )
+        if is_staff_command or is_staff_portal_request:
+            if is_staff_portal_request and not is_staff_command:
+                response = (
+                    "The CX-BOT staff portal uses individual work-email verification. "
+                    "To sign in, send /staff login <work-email>. "
+                    "Access is granted only to active, administrator-provisioned staff."
+                )
+            elif self._staff_authentication is None:
                 response = "Staff email sign-in is not configured yet. Contact an administrator."
             else:
                 try:
