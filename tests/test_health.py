@@ -3,6 +3,19 @@ from fastapi.testclient import TestClient
 from app.main import app
 
 
+def test_root_endpoint_identifies_service() -> None:
+    with TestClient(app) as client:
+        response = client.get("/")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "service": "CX-BOT",
+        "status": "online",
+        "health": "/health",
+        "readiness": "/ready",
+    }
+
+
 def test_health_endpoint_returns_ok() -> None:
     with TestClient(app) as client:
         response = client.get("/health")

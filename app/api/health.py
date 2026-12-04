@@ -9,6 +9,17 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["health"])
 
 
+@router.get("/", include_in_schema=False)
+async def service_info() -> dict[str, str]:
+    """Small landing response so the service URL is visibly online."""
+    return {
+        "service": "CX-BOT",
+        "status": "online",
+        "health": "/health",
+        "readiness": "/ready",
+    }
+
+
 @router.get("/health", include_in_schema=False)
 async def health() -> dict[str, str]:
     """Liveness probe: the ASGI process is responding."""
