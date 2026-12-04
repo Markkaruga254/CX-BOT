@@ -11,14 +11,16 @@
 > - Database: existing Supabase project `cofevutpmogiccaoqovk`, region `eu-west-1`.
 > - Telegram bot: `@CXBotStaging2026_bot`; its webhook is registered to the current Cloud Run endpoint.
 > - Secrets in the new project's Secret Manager: `cxbot-database-url`, `cxbot-telegram-bot-token`, and `cxbot-telegram-webhook-secret`. Never record or share their values.
-> - `TELEGRAM_AGENT_ENABLED=false` remains mandatory. Cloud Tasks, Gemini processing, ERPNext writes and automated replies are not enabled in this deployment.
-> - Health/docs endpoints, invalid-secret rejection, authenticated synthetic persistence, and a real Telegram message persisted to Supabase were verified on 4 December.
-> - The current service's health/readiness routes are static responses; database persistence was verified separately through a webhook update and a direct Supabase query.
+> - `TELEGRAM_AGENT_ENABLED=false` remains mandatory in the currently deployed service. Cloud Tasks, Gemini processing, ERPNext writes and automated replies are not active in Cloud Run.
+> - The deployed revision remains `cxbot-staging-00002-zr4` from source revision `83d7459`; webhook persistence and Telegram receipt behavior were verified on 4 December.
+> - The unified Cloud Tasks worker and ERPNext-backed CRM adapter are now integrated into `main` (merge commit `1c6f4a8`). CI passed, but this newer source has **not yet been deployed** to Cloud Run.
+> - The next staging deployment must keep `TELEGRAM_AGENT_ENABLED=false` until the Cloud Tasks queue, OIDC invoker, runtime IAM, Vertex AI access, and ERPNext Secret Manager bindings are verified.
+> - ERPNext synthetic API validation passed for Lead creation, conversation-ID uniqueness, ToDo creation, and Opportunity creation. The synthetic records are documented in [docs/erpnext-lead-identity.md](erpnext-lead-identity.md).
 > - The five existing Supabase tables have RLS disabled. Review the backend DB role and access policies before changing RLS; do not enable it blindly.
 >
-> See [docs/STAGING_DEPLOYMENT.md](STAGING_DEPLOYMENT.md) for the exact deployment configuration, verification evidence, and safe next steps. **Do not run old-project commands or reuse old service-account names from the historical snapshot below.**
+> See [docs/STAGING_DEPLOYMENT.md](STAGING_DEPLOYMENT.md) for the exact deployment configuration, current code-versus-deployed status, and safe next steps. **Do not run old-project commands or reuse old service-account names from the historical snapshot below.**
 >
-> **Current open draft PRs:** #2 (qualification agent), #6 → #7 → #10 (ERPNext integration/schema mapping), and #8 → #9 (Telegram orchestration/Cloud Tasks). PR #11 (the original handoff) is merged. Preserve the existing branches and dependency order; do not merge or rewrite them without explicit agreement.
+> **PR status:** PRs #8, #9, #10 and #15 have been merged. PR #2 is an older qualification-agent implementation superseded by the qualification architecture already on `main`; PR #13 is an older ERPNext adapter draft superseded by the idempotent adapter in PR #10. Other historical stacked PRs may remain open for reference; do not merge them over the integrated implementation.
 
 ---
 
