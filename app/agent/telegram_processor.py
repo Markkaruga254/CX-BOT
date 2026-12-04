@@ -184,7 +184,14 @@ class TelegramConversationProcessor:
                         )
                     except StaffLoginError as exc:
                         response = f"Staff sign-in could not be completed: {exc}"
-                await self._telegram.send_message(message.chat.id, response)
+                if normalized_text.startswith("/staff verify") and response.startswith(
+                    "Signed in as "
+                ):
+                    await self._telegram.send_message(
+                        message.chat.id, response, reply_markup=STAFF_INLINE_KEYBOARD
+                    )
+                else:
+                    await self._telegram.send_message(message.chat.id, response)
                 if normalized_text.startswith("/staff verify"):
                     try:
                         await self._telegram.delete_message(
