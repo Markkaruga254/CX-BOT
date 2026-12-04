@@ -1,17 +1,17 @@
 # CX-BOT
 
-Autonomous customer-experience and revenue-operations agent for marketing agencies.
+Conversational customer-experience and lead-intake agent for marketing agencies.
 
-CX-BOT connects customer conversations on Telegram to an agency's ERPNext CRM. Vertex AI Gemini provides contextual conversation and lead understanding; the backend controls and validates every CRM action. ERPNext remains the CRM system of record.
+CX-BOT connects customer conversations on Telegram to a verified agency profile. Vertex AI Gemini provides contextual responses and structured lead qualification. The backend persists conversations and qualification state in PostgreSQL; external CRM/ERP integrations are intentionally out of scope for this milestone.
 
 ## MVP architecture
 
 - API: Python + FastAPI on Google Cloud Run
 - AI: Vertex AI Gemini for contextual responses and structured lead extraction
-- CRM: ERPNext through its REST API
-- Application state: Supabase-hosted PostgreSQL
+- Application database: Supabase-hosted PostgreSQL
 - Async processing: Google Cloud Tasks
 - Secrets: Google Secret Manager
+- Channel: Telegram
 
 ## Intended customer journey
 
@@ -19,9 +19,8 @@ CX-BOT connects customer conversations on Telegram to an agency's ERPNext CRM. V
 2. The webhook authenticates and durably stores the update; Cloud Tasks dispatches it to the worker.
 3. The agent loads recent conversation history, known qualification facts and the approved agency profile.
 4. Gemini answers the customer's actual question and extracts new lead facts in one structured response.
-5. The backend merges facts and applies qualification rules.
-6. Only a buying-intent conversation with a service interest, contact name or phone, and timeline can create an ERPNext Lead.
-7. The agent confirms CRM actions only after the backend reports success.
+5. The backend merges facts and persists qualification state with the conversation.
+6. A qualified enquiry is ready for staff review; no external CRM record or follow-up is created automatically.
 
 ## Current agent capabilities
 
@@ -31,7 +30,6 @@ CX-BOT connects customer conversations on Telegram to an agency's ERPNext CRM. V
 - Natural customer-facing responses and structured fact extraction in one model call.
 - Multi-turn qualification state that preserves previously known facts.
 - Explicit /start and /help welcome handling.
-- ERPNext-backed Lead creation with conversation-level idempotency.
 - Configurable AGENCY_PROFILE containing verified agency knowledge.
 
 Read docs/CONVERSATIONAL_AGENT.md for the conversation flow, profile configuration, qualification policy and remaining limitations.
@@ -42,7 +40,7 @@ Set AGENCY_PROFILE on the staging service to the approved agency services, targe
 
 ## Qualification policy
 
-A Lead is created only when service interest, a contact name or phone, a timeline and buying intent are all present. Research, support and general-information conversations should be answered without forcing qualification.
+An enquiry is considered qualified when service interest, a contact name or phone, a timeline and buying intent are all present. Qualification is stored with the conversation for staff review. CRM synchronization and automated follow-ups are not part of this milestone.
 
 ## Development
 
@@ -63,8 +61,8 @@ Never commit .env or real credentials.
 
 ## Deployment safety
 
-See docs/STAGING_DEPLOYMENT.md and docs/cloud-tasks-setup.md for the active staging resources and deployment procedure. Deploy code with the agent feature flag disabled first, verify dependencies and runtime configuration, then run controlled synthetic tests. Production activation requires a separate approval.
+See docs/STAGING_DEPLOYMENT.md and docs/cloud-tasks-setup.md for the active staging resources and deployment procedure. Keep the agent feature flag disabled until runtime configuration, database access and controlled tests are verified. Production activation requires separate approval.
 
-## Remaining roadmap
+## Roadmap
 
-This conversational milestone does not yet provide arbitrary CRM tool calling, CRM search, Opportunity progression, scheduled follow-up execution, campaign attribution, a staff inbox or autonomous sales decisions. These must be implemented as separate controlled workflows; do not present them as currently available.
+A native lead-management workflow in PostgreSQL, staff approval controls, audit history, CRM search, opportunity tracking, scheduled follow-ups, campaign attribution and a staff inbox are future milestones. Do not represent them as currently available.
