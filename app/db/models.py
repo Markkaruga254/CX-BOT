@@ -296,7 +296,7 @@ class ReplyDraft(Base):
     __tablename__ = "reply_drafts"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('pending', 'approved', 'rejected', 'sent', 'failed', 'stale')",
+            "status IN ('pending', 'approved', 'queued', 'rejected', 'sent', 'failed', 'stale')",
             name="ck_reply_draft_status",
         ),
         UniqueConstraint("source_update_id", name="uq_reply_draft_source_update"),
@@ -391,8 +391,8 @@ class OutboundMessage(Base):
     reply_draft_id: Mapped[str] = mapped_column(
         ForeignKey("reply_drafts.id", ondelete="CASCADE"), nullable=False
     )
-    approval_request_id: Mapped[str] = mapped_column(
-        ForeignKey("approval_requests.id", ondelete="CASCADE"), nullable=False
+    approval_request_id: Mapped[str | None] = mapped_column(
+        ForeignKey("approval_requests.id", ondelete="SET NULL"), nullable=True
     )
     status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False)
     attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
