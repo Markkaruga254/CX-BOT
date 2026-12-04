@@ -39,10 +39,13 @@ class StaffAuthenticationService:
             if staff is not None:
                 try:
                     await self._auth.send_email_otp(normalized)
-                except SupabaseAuthError as exc:
-                    raise StaffLoginError(
-                        "Could not send the email code. Please wait and try again."
-                    ) from exc
+                except SupabaseAuthError:
+                    # Avoid revealing whether an email is provisioned.
+                    return (
+                        "If that email belongs to an active provisioned staff account, "
+                        "a sign-in code has been sent. Use /staff verify <6-digit-code>. "
+                        "The pairing request expires in 10 minutes."
+                    )
                 session.add(
                     StaffLoginChallenge(
                         id=str(uuid4()),
