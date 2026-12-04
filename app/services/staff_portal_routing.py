@@ -36,6 +36,7 @@ def is_staff_portal_request(text: str) -> bool:
     normalized = text.strip().lower()
     return (
         command_name(normalized) == "/staff"
+        or normalized.startswith("staff:")
         or is_staff_command(normalized)
         or normalized in {"/admin", "/portal"}
         or "admin portal" in normalized
