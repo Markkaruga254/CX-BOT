@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import select
 
 from app.db.database import Database
-from app.db.models import ApprovalRequest, AuditEvent, FollowUp, Lead, StaffMember
+from app.db.models import ApprovalRequest, AuditEvent, FollowUp, Lead, Opportunity, StaffMember
 from app.integrations.telegram import TelegramClient, TelegramUpdate
 from app.services.approval_service import ApprovalService
 from app.services.outbound_dispatcher import OutboundMessageDispatcher
@@ -223,5 +223,78 @@ async def test_followup_requires_timezone_and_future_due_date():
         assert "must be in the future" in past
         async with database.sessions() as session:
             assert await session.scalar(select(ApprovalRequest.id)) is None
+    finally:
+        await database.close()
+
+
+@pytest.mark.asyncio
+async def test_opportunity_is_created_only_after_approval():
+    database = Database("sqlite+aiosqlite:///:memory:")
+    await database.initialize()
+    lead_id = str(uuid4())
+    async with database.sessions() as session:
+        session.add_all(
+            [
+                Lead(
+                    id=lead_id,
+                    contact_name="Nia",
+                    service_interest="Social media management",
+                    intent="buying",
+                    summary="Wants a monthly package",
+                    qualification_confidence=0.91,
+                    status="qualified",
+                    source_channel="telegram",
+                ),
+                StaffMember(
+                    id=str(uuid4()),
+                    telegram_user_id=7020,
+                    display_name="Sales",
+                    role="sales",
+                    is_active=True,
+                ),
+            ]
+        )
+        await session.commit()
+    telegram = TelegramClient(
+        "test-token",
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200, json={"ok": True, "result": {"message_id": 1}}
+            )
+        ),
+    )
+    handler = StaffTelegramHandler(
+        database=database,
+        dispatcher=OutboundMessageDispatcher(database=database, telegram=telegram),
+    )
+    try:
+        response = await handler.handle(
+            staff_update(
+                7020,
+                f"/propose-opportunity {lead_id[:8]} | Monthly social media retainer | 65000 KES",
+            )
+        )
+        assert "submitted for staff approval" in response
+        async with database.sessions() as session:
+            approval = await session.scalar(
+                select(ApprovalRequest).where(
+                    ApprovalRequest.action_type == "opportunity.create"
+                )
+            )
+            assert approval is not None
+            assert approval.status == "pending"
+            assert await session.scalar(select(Opportunity.id)) is None
+            reviewed = await ApprovalService(session).review(
+                request_id=approval.id,
+                telegram_user_id=7020,
+                approve=True,
+            )
+            opportunity = await session.get(Opportunity, reviewed.target_id)
+            assert reviewed.status == "executed"
+            assert opportunity is not None
+            assert opportunity.lead_id == lead_id
+            assert opportunity.title == "Monthly social media retainer"
+            assert opportunity.amount == 65000
+            assert opportunity.currency == "KES"
     finally:
         await database.close()
