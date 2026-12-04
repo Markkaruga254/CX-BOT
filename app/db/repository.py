@@ -89,7 +89,15 @@ class ConversationRepository:
 
         if message.from_user is not None:
             staff = await self.get_active_staff(message.from_user.id)
-            if staff is not None or (message.text or "").strip().startswith("/staff"):
+            normalized_text = (message.text or "").strip().lower()
+            is_staff_portal_request = (
+                normalized_text.startswith("/staff")
+                or normalized_text in {"/admin", "/portal"}
+                or "admin portal" in normalized_text
+                or "staff portal" in normalized_text
+                or "staff dashboard" in normalized_text
+            )
+            if staff is not None or is_staff_portal_request:
 
                 # Staff commands are handled separately and must never create a
                 # customer conversation or enter the qualification history.
