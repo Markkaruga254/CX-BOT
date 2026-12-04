@@ -206,27 +206,28 @@ def upgrade() -> None:
 
     # Keep these tables backend-only. New Supabase tables are not Data API
     # exposed by default; revoke browser roles when running inside Supabase.
-    op.execute("""
-        DO $block$
-        BEGIN
-            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
-               AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
-                REVOKE ALL PRIVILEGES ON TABLE
-                    public.staff_members,
-                    public.campaigns,
-                    public.agency_services,
-                    public.agency_knowledge,
-                    public.leads,
-                    public.opportunities,
-                    public.follow_ups,
-                    public.reply_drafts,
-                    public.approval_requests,
-                    public.audit_events
-                FROM anon, authenticated;
-            END IF;
-        END
-        $block$;
-    """)
+    if op.get_bind().dialect.name == "postgresql":
+        op.execute("""
+            DO $block$
+            BEGIN
+                IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
+                   AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+                    REVOKE ALL PRIVILEGES ON TABLE
+                        public.staff_members,
+                        public.campaigns,
+                        public.agency_services,
+                        public.agency_knowledge,
+                        public.leads,
+                        public.opportunities,
+                        public.follow_ups,
+                        public.reply_drafts,
+                        public.approval_requests,
+                        public.audit_events
+                    FROM anon, authenticated;
+                END IF;
+            END
+            $block$;
+        """)
 
 
 def downgrade() -> None:
