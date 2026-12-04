@@ -27,15 +27,19 @@ def upgrade() -> None:
         batch.create_unique_constraint("uq_staff_members_email", ["email"])
         batch.create_unique_constraint("uq_staff_members_auth_user_id", ["auth_user_id"])
 
-    op.add_column(
-        "conversations",
-        sa.Column(
-            "assigned_to_staff_id",
-            sa.String(36),
-            sa.ForeignKey("staff_members.id", ondelete="SET NULL"),
-            nullable=True,
-        ),
-    )
+    conversation_columns = {
+        column["name"] for column in sa.inspect(op.get_bind()).get_columns("conversations")
+    }
+    if "assigned_to_staff_id" not in conversation_columns:
+        op.add_column(
+            "conversations",
+            sa.Column(
+                "assigned_to_staff_id",
+                sa.String(36),
+                sa.ForeignKey("staff_members.id", ondelete="SET NULL"),
+                nullable=True,
+            ),
+        )
     op.create_index(
         "ix_conversations_assigned_to_staff_id",
         "conversations",
