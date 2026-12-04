@@ -291,7 +291,9 @@ class ReplyDraft(Base):
     body: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False)
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
-    conversation_updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    conversation_updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
     reviewed_by_staff_id: Mapped[str | None] = mapped_column(
         ForeignKey("staff_members.id", ondelete="SET NULL")
     )
@@ -312,7 +314,8 @@ class ApprovalRequest(Base):
             name="ck_approval_action_type",
         ),
         CheckConstraint(
-            "status IN ('pending', 'approved', 'rejected', 'executed', 'failed', 'stale', 'cancelled')",
+            "status IN ('pending', 'approved', 'rejected', 'executed', 'failed', "
+            "'stale', 'cancelled')",
             name="ck_approval_status",
         ),
         UniqueConstraint("idempotency_key", name="uq_approval_idempotency_key"),
