@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC
 from uuid import uuid4
 
 import pytest
