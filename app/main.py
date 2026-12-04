@@ -8,9 +8,11 @@ from app.agent.service import LeadQualificationAgent
 from app.agent.telegram_processor import TelegramConversationProcessor
 from app.api.agent import router as agent_router
 from app.api.health import router as health_router
+from app.api.tasks import router as tasks_router
 from app.api.telegram import router as telegram_router
 from app.config import get_settings
 from app.db.database import Database
+from app.integrations.cloud_tasks import CloudTasksQueue
 from app.integrations.telegram import TelegramClient
 
 
@@ -19,6 +21,7 @@ async def lifespan(application: FastAPI):
     settings = get_settings()
     database = None
     application.state.telegram_processor = None
+    application.state.telegram_task_queue = None
     application.state.database = None
 
     try:
@@ -31,19 +34,37 @@ async def lifespan(application: FastAPI):
             if settings.app_env.lower() == "production":
                 raise RuntimeError(
                     "Telegram agent is disabled in production until the ERPNext-backed "
-                    "CRM adapter and durable task worker are configured"
-                )
-            if (
-                database is None
-                or settings.telegram_bot_token is None
-                or not settings.google_cloud_project
-                or not settings.vertex_ai_model
-            ):
-                raise RuntimeError(
-                    "TELEGRAM_AGENT_ENABLED requires DATABASE_URL, TELEGRAM_BOT_TOKEN, "
-                    "GOOGLE_CLOUD_PROJECT, and VERTEX_AI_MODEL"
+                    "CRM adapter and production rollout controls are configured"
                 )
 
+            required = {
+                "DATABASE_URL": database,
+                "TELEGRAM_BOT_TOKEN": settings.telegram_bot_token,
+                "TELEGRAM_WEBHOOK_SECRET": settings.telegram_webhook_secret,
+                "GOOGLE_CLOUD_PROJECT": settings.google_cloud_project,
+                "VERTEX_AI_MODEL": settings.vertex_ai_model,
+                "CLOUD_TASKS_LOCATION": settings.cloud_tasks_location,
+                "CLOUD_TASKS_QUEUE": settings.cloud_tasks_queue,
+                "TELEGRAM_TASK_TARGET_URL": settings.telegram_task_target_url,
+                "TELEGRAM_TASK_SERVICE_ACCOUNT_EMAIL": (
+                    settings.telegram_task_service_account_email
+                ),
+                "TELEGRAM_TASK_OIDC_AUDIENCE": settings.telegram_task_oidc_audience,
+            }
+            missing = [name for name, value in required.items() if not value]
+            if missing:
+                raise RuntimeError(
+                    "TELEGRAM_AGENT_ENABLED requires: " + ", ".join(missing)
+                )
+
+            application.state.telegram_task_queue = CloudTasksQueue(
+                project=settings.google_cloud_project,
+                location=settings.cloud_tasks_location,
+                queue=settings.cloud_tasks_queue,
+                target_url=settings.telegram_task_target_url,
+                service_account_email=settings.telegram_task_service_account_email,
+                audience=settings.telegram_task_oidc_audience,
+            )
             agent = LeadQualificationAgent(
                 provider=VertexQualificationProvider(settings),
                 crm=MockCRM(),
@@ -61,7 +82,8 @@ async def lifespan(application: FastAPI):
 
 
 settings = get_settings()
-app = FastAPI(title=settings.app_name, version="0.5.0", lifespan=lifespan)
+app = FastAPI(title=settings.app_name, version="0.6.0", lifespan=lifespan)
 app.include_router(health_router)
 app.include_router(agent_router, prefix=settings.api_prefix)
 app.include_router(telegram_router, prefix=settings.api_prefix)
+app.include_router(tasks_router)

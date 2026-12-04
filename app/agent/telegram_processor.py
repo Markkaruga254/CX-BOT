@@ -5,8 +5,12 @@ from app.db.repository import ConversationRepository
 from app.integrations.telegram import TelegramClient, TelegramUpdate
 
 
+class UpdateAlreadyProcessing(RuntimeError):
+    """The task arrived while another worker holds a live processing lease."""
+
+
 class TelegramConversationProcessor:
-    """Processes one claimed private-chat update and sends its qualification reply."""
+    """Processes one persisted private-chat update and sends its qualification reply."""
 
     def __init__(
         self,
@@ -19,7 +23,21 @@ class TelegramConversationProcessor:
         self._agent = agent
         self._telegram = telegram
 
+    async def process_update(self, update_id: str) -> str | None:
+        async with self._database.sessions() as session:
+            repository = ConversationRepository(session)
+            if await repository.is_update_processed(update_id):
+                return None
+            payload = await repository.get_update_payload(update_id)
+        if payload is None:
+            raise LookupError(f"Persisted Telegram update {update_id} was not found")
+        return await self._process(TelegramUpdate.model_validate(payload))
+
     async def process(self, update: TelegramUpdate) -> str | None:
+        """Retained as a direct entry point for focused unit tests."""
+        return await self._process(update)
+
+    async def _process(self, update: TelegramUpdate) -> str | None:
         message = update.message
         if (
             message is None
@@ -35,7 +53,12 @@ class TelegramConversationProcessor:
         async with self._database.sessions() as session:
             repository = ConversationRepository(session)
             if not await repository.claim_update(update_id):
-                return None
+                state = await repository.get_update_status(update_id)
+                if state == "processed":
+                    return None
+                raise UpdateAlreadyProcessing(
+                    f"Telegram update {update_id} is currently claimed or not retryable"
+                )
             try:
                 conversation = await repository.get_telegram_conversation(str(message.chat.id))
                 if conversation is None:

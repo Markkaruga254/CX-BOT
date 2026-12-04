@@ -23,6 +23,11 @@ class Settings(BaseSettings):
     telegram_bot_token: SecretStr | None = None
     telegram_webhook_secret: SecretStr | None = None
     telegram_agent_enabled: bool = False
+    cloud_tasks_location: str | None = None
+    cloud_tasks_queue: str | None = None
+    telegram_task_target_url: str | None = None
+    telegram_task_service_account_email: str | None = None
+    telegram_task_oidc_audience: str | None = None
     erpnext_base_url: str | None = None
     erpnext_api_key: SecretStr | None = None
     erpnext_api_secret: SecretStr | None = None
@@ -32,6 +37,13 @@ class Settings(BaseSettings):
     @classmethod
     def normalize_erpnext_url(cls, value: str | None) -> str | None:
         return value.rstrip("/") if value else value
+
+    @field_validator("telegram_task_target_url", "telegram_task_oidc_audience")
+    @classmethod
+    def require_https_for_task_urls(cls, value: str | None) -> str | None:
+        if value is not None and not value.startswith("https://"):
+            raise ValueError("Cloud Tasks URLs must use HTTPS")
+        return value
 
 
 @lru_cache

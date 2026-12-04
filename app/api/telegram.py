@@ -61,26 +61,27 @@ async def receive_telegram_update(
             detail="Could not persist Telegram update",
         ) from exc
 
-    processor = getattr(request.app.state, "telegram_processor", None)
     message = update.message
-    should_process = (
-        processor is not None
-        and message is not None
+    eligible = (
+        message is not None
         and message.chat.type == "private"
         and message.from_user is not None
         and not message.from_user.is_bot
         and bool(message.text and message.text.strip())
     )
-    if should_process and not processed:
+    task_queue = getattr(request.app.state, "telegram_task_queue", None)
+    if eligible and task_queue is not None and not processed:
         try:
-            await processor.process(update)
+            await task_queue.enqueue_telegram_update(str(update.update_id))
         except Exception as exc:
+            # Telegram will redeliver the update; persistence is idempotent and
+            # the same deterministic Cloud Task name can safely be enqueued again.
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Could not process Telegram message",
+                detail="Could not enqueue Telegram update",
             ) from exc
         return {
-            "status": "accepted",
+            "status": "queued",
             "update_id": update.update_id,
             "has_message": True,
         }
