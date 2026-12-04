@@ -117,7 +117,10 @@ class TelegramConversationProcessor:
                         "Access is granted only to active, administrator-provisioned staff."
                     )
                 elif self._staff_authentication is None:
-                    response = "Staff email sign-in is not configured yet. Contact an administrator."
+                    response = (
+                        "Staff email sign-in is not configured yet. "
+                        "Contact an administrator."
+                    )
                 else:
                     try:
                         response = await self._staff_authentication.handle_telegram_command(
