@@ -100,26 +100,42 @@ class TelegramConversationProcessor:
             or "staff dashboard" in normalized_text
         )
         if is_staff_command or is_staff_portal_request:
-            if is_staff_portal_request and not is_staff_command:
-                response = (
-                    "The CX-BOT staff portal uses individual work-email verification. "
-                    "To sign in, send /staff login <work-email>. "
-                    "Access is granted only to active, administrator-provisioned staff."
-                )
-            elif self._staff_authentication is None:
-                response = "Staff email sign-in is not configured yet. Contact an administrator."
-            else:
-                try:
-                    response = await self._staff_authentication.handle_telegram_command(
-                        telegram_user_id=message.from_user.id,
-                        command_text=message.text.strip(),
-                    )
-                except StaffLoginError as exc:
-                    response = f"Staff sign-in could not be completed: {exc}"
-            await self._telegram.send_message(message.chat.id, response)
             async with self._database.sessions() as session:
-                await ConversationRepository(session).mark_update_processed(update_id)
-            return response
+                repository = ConversationRepository(session)
+                if not await repository.claim_update(update_id):
+                    state = await repository.get_update_status(update_id)
+                    if state == "processed":
+                        return None
+                    raise UpdateAlreadyProcessing(
+                        f"Telegram staff-auth update {update_id} is already claimed"
+                    )
+            try:
+                if is_staff_portal_request and not is_staff_command:
+                    response = (
+                        "The CX-BOT staff portal uses individual work-email verification. "
+                        "To sign in, send /staff login <work-email>. "
+                        "Access is granted only to active, administrator-provisioned staff."
+                    )
+                elif self._staff_authentication is None:
+                    response = "Staff email sign-in is not configured yet. Contact an administrator."
+                else:
+                    try:
+                        response = await self._staff_authentication.handle_telegram_command(
+                            telegram_user_id=message.from_user.id,
+                            command_text=message.text.strip(),
+                        )
+                    except StaffLoginError as exc:
+                        response = f"Staff sign-in could not be completed: {exc}"
+                await self._telegram.send_message(message.chat.id, response)
+                async with self._database.sessions() as session:
+                    await ConversationRepository(session).mark_update_processed(update_id)
+                return response
+            except Exception as exc:
+                async with self._database.sessions() as session:
+                    await ConversationRepository(session).mark_update_failed(
+                        update_id, f"{type(exc).__name__}: {exc}"
+                    )
+                raise
 
         async with self._database.sessions() as session:
             repository = ConversationRepository(session)
