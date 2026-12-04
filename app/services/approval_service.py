@@ -367,6 +367,13 @@ class ApprovalService:
         draft = await self._session.get(ReplyDraft, request.reply_draft_id)
         if draft is None or draft.status != "pending":
             raise ApprovalError("Reply draft is no longer pending review")
+        if (
+            draft.id != request.payload.get("draft_id")
+            or draft.body != request.payload.get("body")
+        ):
+            draft.status = "stale"
+            request.status = "stale"
+            raise ApprovalError("Reply draft changed; a fresh review is required")
         draft.status = "approved"
         draft.reviewed_by_staff_id = staff.id
         draft.reviewed_at = now
