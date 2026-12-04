@@ -48,13 +48,42 @@ async def receive_telegram_update(
 
     try:
         async with database.sessions() as session:
-            recorded = await ConversationRepository(session).record_telegram_update(update)
+            repository = ConversationRepository(session)
+            recorded = await repository.record_telegram_update(update)
+            processed = (
+                await repository.is_update_processed(str(update.update_id))
+                if not recorded
+                else False
+            )
     except Exception as exc:
-        # Return a non-2xx response so Telegram retries instead of losing the update.
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Could not persist Telegram update",
         ) from exc
+
+    processor = getattr(request.app.state, "telegram_processor", None)
+    message = update.message
+    should_process = (
+        processor is not None
+        and message is not None
+        and message.chat.type == "private"
+        and message.from_user is not None
+        and not message.from_user.is_bot
+        and bool(message.text and message.text.strip())
+    )
+    if should_process and not processed:
+        try:
+            await processor.process(update)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Could not process Telegram message",
+            ) from exc
+        return {
+            "status": "accepted",
+            "update_id": update.update_id,
+            "has_message": True,
+        }
 
     return {
         "status": "stored" if recorded else "duplicate",

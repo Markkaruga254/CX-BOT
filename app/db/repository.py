@@ -1,17 +1,24 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Conversation, Message, TelegramUpdateReceipt
+from app.db.models import (
+    Conversation,
+    Message,
+    TelegramUpdateProcessing,
+    TelegramUpdateReceipt,
+)
 from app.integrations.telegram import TelegramUpdate
 
 
 class ConversationRepository:
-    """Durable Telegram inbox. A receipt and its message commit atomically."""
+    """Durable Telegram inbox and conversation state."""
+
+    PROCESSING_LEASE = timedelta(minutes=5)
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -38,24 +45,35 @@ class ConversationRepository:
         return True
 
     async def record_telegram_update(self, update: TelegramUpdate) -> bool:
-        update_key = str(update.update_id)
         inserted = await self._insert_once(
-            TelegramUpdateReceipt,
-            {"update_id": update_key},
-            "update_id",
+            TelegramUpdateReceipt, {"update_id": str(update.update_id)}, "update_id"
         )
         if not inserted:
             await self._session.rollback()
             return False
 
         message = update.message
+        eligible = (
+            message is not None
+            and message.chat.type == "private"
+            and message.from_user is not None
+            and not message.from_user.is_bot
+            and bool(message.text and message.text.strip())
+        )
+        self._session.add(
+            TelegramUpdateProcessing(
+                update_id=str(update.update_id),
+                status="pending" if eligible else "processed",
+                processed_at=None if eligible else datetime.now(UTC),
+            )
+        )
         if message is None or message.chat.type != "private":
             await self._session.commit()
             return True
 
         chat_id = str(message.chat.id)
         dialect = self._session.bind.dialect.name if self._session.bind else ""
-        conversation_values = {
+        values = {
             "id": str(uuid4()),
             "channel": "telegram",
             "external_chat_id": chat_id,
@@ -65,15 +83,15 @@ class ConversationRepository:
         }
         if dialect == "postgresql":
             await self._session.execute(
-                pg_insert(Conversation)
-                .values(**conversation_values)
-                .on_conflict_do_nothing(index_elements=["channel", "external_chat_id"])
+                pg_insert(Conversation).values(**values).on_conflict_do_nothing(
+                    index_elements=["channel", "external_chat_id"]
+                )
             )
         elif dialect == "sqlite":
             await self._session.execute(
-                sqlite_insert(Conversation)
-                .values(**conversation_values)
-                .on_conflict_do_nothing(index_elements=["channel", "external_chat_id"])
+                sqlite_insert(Conversation).values(**values).on_conflict_do_nothing(
+                    index_elements=["channel", "external_chat_id"]
+                )
             )
         else:
             existing = await self._session.execute(
@@ -83,7 +101,7 @@ class ConversationRepository:
                 )
             )
             if existing.scalar_one_or_none() is None:
-                self._session.add(Conversation(**conversation_values))
+                self._session.add(Conversation(**values))
                 await self._session.flush()
 
         result = await self._session.execute(
@@ -105,7 +123,6 @@ class ConversationRepository:
             )
         )
         if duplicate.scalar_one_or_none() is None:
-            sent_at = datetime.fromtimestamp(message.date, tz=UTC)
             self._session.add(
                 Message(
                     id=str(uuid4()),
@@ -113,9 +130,103 @@ class ConversationRepository:
                     external_message_id=str(message.message_id),
                     direction="inbound",
                     text=message.text,
-                    sent_at=sent_at,
+                    sent_at=datetime.fromtimestamp(message.date, tz=UTC),
                 )
             )
-
         await self._session.commit()
         return True
+
+    async def is_update_processed(self, update_id: str) -> bool:
+        state = await self._session.get(TelegramUpdateProcessing, update_id)
+        return state is not None and state.status == "processed"
+
+    async def claim_update(self, update_id: str) -> bool:
+        """Atomically claim pending/failed work, or reclaim an expired processing lease."""
+        now = datetime.now(UTC)
+        stale_before = now - self.PROCESSING_LEASE
+        statement = (
+            update(TelegramUpdateProcessing)
+            .where(
+                TelegramUpdateProcessing.update_id == update_id,
+                or_(
+                    TelegramUpdateProcessing.status.in_(["pending", "failed"]),
+                    (
+                        (TelegramUpdateProcessing.status == "processing")
+                        & (TelegramUpdateProcessing.claimed_at < stale_before)
+                    ),
+                ),
+            )
+            .values(
+                status="processing",
+                claimed_at=now,
+                attempt_count=TelegramUpdateProcessing.attempt_count + 1,
+                last_error=None,
+            )
+        )
+        result = await self._session.execute(statement)
+        await self._session.commit()
+        return result.rowcount == 1
+
+    async def mark_update_failed(self, update_id: str, error: str) -> None:
+        await self._session.execute(
+            update(TelegramUpdateProcessing)
+            .where(
+                TelegramUpdateProcessing.update_id == update_id,
+                TelegramUpdateProcessing.status == "processing",
+            )
+            .values(status="failed", last_error=error[:1000], claimed_at=None)
+        )
+        await self._session.commit()
+
+    async def mark_update_processed(self, update_id: str, *, commit: bool = True) -> None:
+        state = await self._session.get(TelegramUpdateProcessing, update_id)
+        if state is None:
+            self._session.add(
+                TelegramUpdateProcessing(
+                    update_id=update_id,
+                    status="processed",
+                    processed_at=datetime.now(UTC),
+                )
+            )
+        else:
+            state.status = "processed"
+            state.processed_at = datetime.now(UTC)
+            state.claimed_at = None
+            state.last_error = None
+        if commit:
+            await self._session.commit()
+
+    async def get_telegram_conversation(self, chat_id: str) -> Conversation | None:
+        result = await self._session.execute(
+            select(Conversation).where(
+                Conversation.channel == "telegram",
+                Conversation.external_chat_id == chat_id,
+            )
+        )
+        return result.scalar_one_or_none()
+
+    async def save_agent_reply(
+        self,
+        *,
+        conversation_id: str,
+        update_id: str,
+        qualification_state: dict,
+        reply: str,
+        external_message_id: str,
+    ) -> None:
+        conversation = await self._session.get(Conversation, conversation_id)
+        if conversation is None:
+            raise LookupError("Telegram conversation no longer exists")
+        conversation.qualification_state = qualification_state
+        self._session.add(
+            Message(
+                id=str(uuid4()),
+                conversation_id=conversation_id,
+                external_message_id=external_message_id,
+                direction="outbound",
+                text=reply,
+                sent_at=datetime.now(UTC),
+            )
+        )
+        await self.mark_update_processed(update_id, commit=False)
+        await self._session.commit()
