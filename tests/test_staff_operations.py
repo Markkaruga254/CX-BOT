@@ -1,4 +1,3 @@
-from datetime import UTC, datetime
 from uuid import uuid4
 
 import httpx
@@ -194,7 +193,14 @@ async def test_followup_requires_timezone_and_future_due_date():
             ]
         )
         await session.commit()
-    telegram = TelegramClient("test-token", transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"ok": True, "result": {"message_id": 1}})))
+    telegram = TelegramClient(
+        "test-token",
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200, json={"ok": True, "result": {"message_id": 1}}
+            )
+        ),
+    )
     handler = StaffTelegramHandler(
         database=database,
         dispatcher=OutboundMessageDispatcher(database=database, telegram=telegram),
