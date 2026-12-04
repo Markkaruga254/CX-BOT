@@ -194,7 +194,7 @@ async def test_duplicate_rows_for_unique_conversation_id_fail_closed():
 
 
 @pytest.mark.asyncio
-async def test_create_opportunity_sends_all_verified_required_fields():
+async def test_create_opportunity_uses_live_erpnext_fields():
     client = FakeERPNextClient()
     crm = ERPNextCRM(client)
 
@@ -202,7 +202,7 @@ async def test_create_opportunity_sends_all_verified_required_fields():
         lead_id="CRM-LEAD-0001",
         title="Coast Traders — social media campaign",
         competitor="Known Competitor",
-        rate=Decimal("25000.00"),
+        amount=Decimal("25000.00"),
     )
 
     assert opportunity_id == "OPPORTUNITY-0001"
@@ -216,33 +216,45 @@ async def test_create_opportunity_sends_all_verified_required_fields():
         "status": "Open",
         "company": "Play Book Media",
         "transaction_date": date.today().isoformat(),
-        "competitor": "Known Competitor",
-        "rate": 25000.0,
+        "opportunity_amount": 25000.0,
+        "competitors": [{"competitor": "Known Competitor"}],
     }
-    assert "amount" not in values
-    assert "base_amount" not in values
-    assert "opportunity_type" not in values
 
 
 @pytest.mark.asyncio
-async def test_opportunity_requires_explicit_competitor_and_rate():
+async def test_opportunity_can_be_created_without_unknown_amount_or_competitor():
     client = FakeERPNextClient()
     crm = ERPNextCRM(client)
 
-    with pytest.raises(CRMValidationError, match="valid ERPNext Competitor"):
-        await crm.create_opportunity(
-            lead_id="CRM-LEAD-0001",
-            title="Campaign",
-            competitor=" ",
-            rate=0,
-        )
+    await crm.create_opportunity(
+        lead_id="CRM-LEAD-0001",
+        title="Campaign",
+    )
+
+    values = client.created[0][1]
+    assert values["opportunity_from"] == "Lead"
+    assert values["party_name"] == "CRM-LEAD-0001"
+    assert "opportunity_amount" not in values
+    assert "competitors" not in values
+
+
+@pytest.mark.asyncio
+async def test_opportunity_rejects_invalid_amount():
+    client = FakeERPNextClient()
+    crm = ERPNextCRM(client)
 
     with pytest.raises(CRMValidationError, match="non-negative"):
         await crm.create_opportunity(
             lead_id="CRM-LEAD-0001",
             title="Campaign",
-            competitor="Known Competitor",
-            rate=-1,
+            amount=-1,
+        )
+
+    with pytest.raises(CRMValidationError, match="valid currency amount"):
+        await crm.create_opportunity(
+            lead_id="CRM-LEAD-0001",
+            title="Campaign",
+            amount="not-a-number",
         )
 
     assert client.created == []
