@@ -202,12 +202,16 @@ def upgrade() -> None:
         ["entity_type", "entity_id", "created_at"],
     )
 
+    # Keep these tables backend-only. New Supabase tables are not Data API
+    # exposed by default; explicitly revoke browser roles as defense in depth.
     for table in (
         "staff_members", "campaigns", "agency_services", "agency_knowledge",
         "leads", "opportunities", "follow_ups", "reply_drafts",
         "approval_requests", "audit_events",
     ):
-        op.execute(f'ALTER TABLE public."{table}" ENABLE ROW LEVEL SECURITY')
+        op.execute(
+            f'REVOKE ALL PRIVILEGES ON TABLE public."{table}" FROM anon, authenticated'
+        )
 
 
 def downgrade() -> None:
