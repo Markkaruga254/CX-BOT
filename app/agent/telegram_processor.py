@@ -145,7 +145,7 @@ class TelegramConversationProcessor:
                     )
                 raise
 
-                async with self._database.sessions() as session:
+        async with self._database.sessions() as session:
             repository = ConversationRepository(session)
             staff = await repository.get_active_staff(message.from_user.id)
 
