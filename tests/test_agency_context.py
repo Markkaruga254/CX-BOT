@@ -1,5 +1,4 @@
 import pytest
-from sqlalchemy import select
 
 from app.db.database import Database
 from app.db.models import AgencyKnowledge, AgencyService
