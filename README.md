@@ -4,7 +4,7 @@ Autonomous customer-experience and revenue-operations agent for marketing agenci
 
 CX-BOT connects Telegram customer and staff conversations to an agency's ERPNext CRM. Vertex AI powers intent understanding and controlled agent actions; ERPNext remains the CRM system of record.
 
-> **Team handoff:** The staging project is currently paused pending GCP credits / billing restoration. Read [docs/TEAM_HANDOFF.md](docs/TEAM_HANDOFF.md) before making deployment, credential, ERPNext, or agent-activation changes. The agent feature flag must remain disabled until the controlled verification checklist is complete.
+> **Current staging status (4 December 2026):** webhook-only staging is deployed and verified in GCP project `gdp-event-avzbbp`. Automated agent processing remains disabled. Read [the staging deployment record](docs/STAGING_DEPLOYMENT.md) and [the team handoff](docs/TEAM_HANDOFF.md) before changing deployment resources, credentials, ERPNext integration, or agent activation.
 
 ## MVP architecture
 
@@ -22,8 +22,8 @@ CX-BOT connects Telegram customer and staff conversations to an agency's ERPNext
 - The Telegram transport layer validates updates and provides an outbound Bot API client.
 - Telegram webhook requests are authenticated using Telegram's secret-token header, then stored durably before returning HTTP 202. Duplicate Telegram update IDs are ignored idempotently.
 - Private-chat messages are associated with persistent conversations and stored in message history. Group-chat updates are acknowledged but not retained.
-- Conversation records include a JSON qualification-state field for the next agent integration milestone. Inbound messages are stored but automated customer replies remain disabled at the current staging pause.
-- Telegram webhook processing is handed to Cloud Tasks; the worker validates OIDC and uses an atomic processing claim to avoid concurrent duplicate processing.
+- Conversation records include a JSON qualification-state field for the next agent integration milestone. Inbound messages are stored but automated customer replies remain disabled in the current staging deployment.
+- The codebase includes Cloud Tasks-backed asynchronous processing and an internal worker with OIDC validation. These paths are not provisioned or active in the current webhook-only deployment.
 - The API initializes the SQLAlchemy schema on startup when `DATABASE_URL` is configured. This `create_all` bootstrap is suitable for the hackathon MVP only; introduce versioned Alembic migrations before production schema evolution.
 - ERPNext remains the intended production CRM source of truth. The mock CRM is development-only and resets on restart.
 
@@ -63,8 +63,16 @@ Never commit `.env` or real credentials. Prefer mocks/fixtures for tests; do not
 
 ## Deployment
 
-The staging deployment uses Cloud Run in `africa-south1`, Supabase PostgreSQL in `eu-west-1`, Cloud Tasks in `asia-south1`, and Vertex AI with location `global`. These services are in separate regions because of product availability and existing setup; do not assume they are colocated.
+The active webhook-only staging deployment uses:
 
-GCP project ID, ERPNext URL and credentials, Telegram bot token, agent API key, and the selected Gemini model are deployment configuration, not source-code constants.
+- Cloud Run: `africa-south1`, service `cxbot-staging`
+- GCP project: `gdp-event-avzbbp`
+- Supabase PostgreSQL: project `cofevutpmogiccaoqovk`, region `eu-west-1`
+- Telegram bot: `@CXBotStaging2026_bot`
+- Secret Manager for the database URL, Telegram bot token, and webhook secret
 
-**Current pause:** GCP billing is disabled / credits unavailable. Do not run deployment or Secret Manager-dependent integration commands until the team confirms billing has been restored. Keep `TELEGRAM_AGENT_ENABLED=false`.
+The current service URL, revision, exact runtime settings, verification evidence, security notes and safe rollout sequence are maintained in [docs/STAGING_DEPLOYMENT.md](docs/STAGING_DEPLOYMENT.md).
+
+**Important:** `TELEGRAM_AGENT_ENABLED=false` must remain in place. Cloud Tasks, Vertex AI processing, ERPNext writes and automated customer replies are not enabled in the current deployment. Do not treat the presence of those integrations in the repository as evidence that the corresponding cloud resources or runtime permissions have been provisioned.
+
+The previous 3 December handoff snapshot refers to the old project `gdp-event-2igbn5`; it is historical and must not be used for new deployment commands or credential lookups.

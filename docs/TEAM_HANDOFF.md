@@ -1,10 +1,35 @@
 # CX-BOT Team Handoff
 
-**Last updated:** 3 December 2026  
+> [!IMPORTANT]
+> ## Current status update — 4 December 2026
+>
+> This update supersedes the 3 December historical snapshot below wherever project IDs, deployment status, service URLs, runtime identities, or active resources differ.
+>
+> **Current status:** webhook-only staging is deployed and verified. The active GCP project is `gdp-event-avzbbp`, not the old `gdp-event-2igbn5` project. Cloud Run service `cxbot-staging` is running in `africa-south1` at https://cxbot-staging-975271317752.africa-south1.run.app. Active revision: `cxbot-staging-00002-zr4`.
+>
+> - Runtime service account: `cxbot-runtime@gdp-event-avzbbp.iam.gserviceaccount.com`.
+> - Database: existing Supabase project `cofevutpmogiccaoqovk`, region `eu-west-1`.
+> - Telegram bot: `@CXBotStaging2026_bot`; its webhook is registered to the current Cloud Run endpoint.
+> - Secrets in the new project's Secret Manager: `cxbot-database-url`, `cxbot-telegram-bot-token`, and `cxbot-telegram-webhook-secret`. Never record or share their values.
+> - `TELEGRAM_AGENT_ENABLED=false` remains mandatory. Cloud Tasks, Gemini processing, ERPNext writes and automated replies are not enabled in this deployment.
+> - Health/docs endpoints, invalid-secret rejection, authenticated synthetic persistence, and a real Telegram message persisted to Supabase were verified on 4 December.
+> - The current service's health/readiness routes are static responses; database persistence was verified separately through a webhook update and a direct Supabase query.
+> - The five existing Supabase tables have RLS disabled. Review the backend DB role and access policies before changing RLS; do not enable it blindly.
+>
+> See [docs/STAGING_DEPLOYMENT.md](STAGING_DEPLOYMENT.md) for the exact deployment configuration, verification evidence, and safe next steps. **Do not run old-project commands or reuse old service-account names from the historical snapshot below.**
+>
+> **Current open draft PRs:** #2 (qualification agent), #6 → #7 → #10 (ERPNext integration/schema mapping), and #8 → #9 (Telegram orchestration/Cloud Tasks). PR #11 (the original handoff) is merged. Preserve the existing branches and dependency order; do not merge or rewrite them without explicit agreement.
+
+---
+
+## Historical snapshot — 3 December 2026 (superseded)
+
+
+**Historical snapshot date:** 3 December 2026  
 **Project:** CX-BOT — Telegram customer-experience and revenue-operations agent  
 **Repository:** https://github.com/Markkaruga254/CX-BOT  
-**Cloud project:** `gdp-event-2igbn5`  
-**Status:** Paused pending GCP credits / billing restoration
+**Cloud project at snapshot time:** `gdp-event-2igbn5`  
+**Historical status at snapshot time:** Paused pending GCP credits / billing restoration
 
 > [!IMPORTANT]
 > **Do not resume cloud integration work yet.** The GCP project currently reports `BILLING_DISABLED`. Secret Manager reads fail with `PERMISSION_DENIED` for that reason. This is a billing-state blocker, not evidence that the ERPNext credentials are wrong or that the ERPNext account lost access. The team agreed to pause until credits are available. Do not enable billing, change credentials, deploy, or enable the agent as part of this handoff.
