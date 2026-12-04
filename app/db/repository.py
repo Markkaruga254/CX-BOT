@@ -333,44 +333,17 @@ class ConversationRepository:
                 conversation_id=conversation_id,
                 source_update_id=update_id,
                 body=reply,
-                status="approved",
+                status="queued",
                 conversation_updated_at=now,
             )
             self._session.add(draft)
             await self._session.flush()
-            reply_payload = {
-                "draft_id": draft.id,
-                "conversation_id": conversation_id,
-                "source_update_id": update_id,
-                "body": reply,
-                "conversation_updated_at": now.isoformat(),
-            }
-            execution_id = str(uuid4())
-            self._session.add(
-                ApprovalRequest(
-                    id=execution_id,
-                    action_type="reply.send",
-                    status="executed",
-                    target_type="reply_draft",
-                    target_id=draft.id,
-                    conversation_id=conversation_id,
-                    reply_draft_id=draft.id,
-                    idempotency_key=f"reply.send:{update_id}",
-                    payload=reply_payload,
-                    payload_hash=self._payload_hash(reply_payload),
-                    executed_at=now,
-                    execution_result={
-                        "execution_mode": "autonomous",
-                        "dispatch_status": "queued",
-                    },
-                )
-            )
             self._session.add(
                 OutboundMessage(
                     id=str(uuid4()),
                     conversation_id=conversation_id,
                     reply_draft_id=draft.id,
-                    approval_request_id=execution_id,
+                    approval_request_id=None,
                     status="pending",
                 )
             )
