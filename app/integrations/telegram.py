@@ -53,6 +53,21 @@ class TelegramClient:
         self._timeout = timeout
         self._transport = transport
 
+    async def delete_message(self, chat_id: int, message_id: int) -> bool:
+        async with httpx.AsyncClient(
+            timeout=self._timeout, transport=self._transport
+        ) as client:
+            response = await client.post(
+                f"{self._base_url}/deleteMessage",
+                json={"chat_id": chat_id, "message_id": message_id},
+            )
+            response.raise_for_status()
+            payload = response.json()
+        if not payload.get("ok"):
+            description = payload.get("description", "Unknown Telegram API error")
+            raise TelegramAPIError(description)
+        return bool(payload.get("result"))
+
     async def send_message(self, chat_id: int, text: str) -> dict[str, Any]:
         if not text.strip():
             raise ValueError("Telegram message cannot be empty")
