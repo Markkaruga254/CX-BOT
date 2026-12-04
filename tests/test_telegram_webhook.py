@@ -100,7 +100,6 @@ async def test_public_customer_mode_accepts_non_allowlisted_webhook(monkeypatch)
     database = Database("sqlite+aiosqlite:///:memory:")
     await database.initialize()
     app.state.database = database
-    app.state.telegram_task_queue = None
     monkeypatch.setattr(
         telegram_api,
         "get_settings",
@@ -128,7 +127,7 @@ async def test_public_customer_mode_accepts_non_allowlisted_webhook(monkeypatch)
                 headers={"X-Telegram-Bot-Api-Secret-Token": "webhook-secret"},
             )
         assert response.status_code == 202
-        assert response.json()["status"] == "stored"
+        assert response.json()["status"] == "queued"
         async with database.sessions() as session:
             conversation = await session.scalar(
                 select(Message).where(Message.external_message_id == "25")
