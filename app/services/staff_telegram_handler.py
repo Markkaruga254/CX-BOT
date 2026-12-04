@@ -81,13 +81,17 @@ class StaffTelegramHandler:
                     return await self._propose_knowledge(session, staff, message.text)
                 if command == "/verify-knowledge":
                     if staff.role != "admin":
-                        raise StaffAuthorizationError("Only admin staff can verify agency knowledge.")
+                        raise StaffAuthorizationError(
+                            "Only admin staff can verify agency knowledge."
+                        )
                     if len(parts) != 2:
                         return "Usage: /verify-knowledge <knowledge-id>"
                     return await self._verify_knowledge(session, staff, parts[1])
                 if command == "/archive-knowledge":
                     if staff.role != "admin":
-                        raise StaffAuthorizationError("Only admin staff can archive agency knowledge.")
+                        raise StaffAuthorizationError(
+                            "Only admin staff can archive agency knowledge."
+                        )
                     if len(parts) != 2:
                         return "Usage: /archive-knowledge <knowledge-id>"
                     return await self._archive_knowledge(session, staff, parts[1])
