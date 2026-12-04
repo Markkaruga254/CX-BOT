@@ -61,6 +61,7 @@ async def receive_telegram_update(
     if (
         settings.telegram_agent_enabled
         and eligible
+        and settings.telegram_customer_access_mode == "allowlist"
         and message.from_user.id != settings.telegram_allowed_user_id
     ):
         async with database.sessions() as session:
