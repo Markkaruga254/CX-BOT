@@ -12,15 +12,18 @@ from app.db.models import (
     ApprovalRequest,
     AuditEvent,
     Conversation,
+    Lead,
     Message,
     OutboundMessage,
     ReplyDraft,
     StaffMember,
+    StaffSession,
     TelegramUpdatePayload,
     TelegramUpdateProcessing,
     TelegramUpdateReceipt,
 )
 from app.integrations.telegram import TelegramUpdate
+from app.services.staff_portal_routing import is_staff_portal_request
 
 
 class ConversationRepository:
@@ -61,6 +64,17 @@ class ConversationRepository:
             return False
 
         message = update.message
+        if (
+            message is None
+            and update.callback_query is not None
+            and update.callback_query.message is not None
+        ):
+            message = update.callback_query.message.model_copy(
+                update={
+                    "from_user": update.callback_query.from_user,
+                    "text": update.callback_query.data,
+                }
+            )
         eligible = (
             message is not None
             and message.chat.type == "private"
@@ -88,7 +102,11 @@ class ConversationRepository:
 
         if message.from_user is not None:
             staff = await self.get_active_staff(message.from_user.id)
-            if staff is not None:
+            portal_request = (
+                update.callback_query is not None
+                or is_staff_portal_request(message.text or "")
+            )
+            if staff is not None or portal_request:
                 # Staff commands are handled separately and must never create a
                 # customer conversation or enter the qualification history.
                 await self._session.commit()
@@ -161,12 +179,38 @@ class ConversationRepository:
         return True
 
     async def get_active_staff(self, telegram_user_id: int) -> StaffMember | None:
-        return await self._session.scalar(
+        staff = await self._session.scalar(
             select(StaffMember).where(
                 StaffMember.telegram_user_id == telegram_user_id,
-                StaffMember.is_active.is_(True),
             )
         )
+        if staff is None:
+            return None
+        if not staff.is_active:
+            await self._session.execute(
+                update(StaffSession)
+                .where(
+                    StaffSession.staff_id == staff.id,
+                    StaffSession.revoked_at.is_(None),
+                )
+                .values(revoked_at=datetime.now(UTC))
+            )
+            await self._session.commit()
+            return None
+        # Legacy provisioned accounts without an email remain supported during
+        # rollout. Email-linked accounts must hold a live, revocable session.
+        if staff.email is not None:
+            now = datetime.now(UTC)
+            active_session = await self._session.scalar(
+                select(StaffSession.id).where(
+                    StaffSession.staff_id == staff.id,
+                    StaffSession.revoked_at.is_(None),
+                    StaffSession.expires_at > now,
+                ).limit(1)
+            )
+            if active_session is None or not staff.auth_user_id:
+                return None
+        return staff
 
     async def is_update_processed(self, update_id: str) -> bool:
         state = await self._session.get(TelegramUpdateProcessing, update_id)
@@ -293,6 +337,64 @@ class ConversationRepository:
         now = datetime.now(UTC)
         conversation.qualification_state = qualification_state
         conversation.updated_at = now
+
+        # Persist a qualified buying enquiry before its customer-facing handoff
+        # reply is queued. The unique conversation constraint makes this
+        # idempotent across Telegram retries and duplicate worker execution.
+        if (
+            qualification_state.get("status") == "qualified"
+            and qualification_state.get("intent") == "buying"
+        ):
+            lead_values = {
+                "id": str(uuid4()),
+                "conversation_id": conversation_id,
+                "contact_name": qualification_state.get("contact_name"),
+                "business_name": qualification_state.get("business_name"),
+                "contact_phone": qualification_state.get("contact_phone"),
+                "contact_email": qualification_state.get("contact_email"),
+                "service_interest": qualification_state.get("service_interest"),
+                "budget_range": qualification_state.get("budget_range"),
+                "timeline": qualification_state.get("timeline"),
+                "location": qualification_state.get("location"),
+                "intent": "buying",
+                "summary": qualification_state.get("summary") or "",
+                "qualification_confidence": qualification_state.get("confidence") or 0.0,
+                "status": "new",
+                "source_channel": conversation.channel,
+            }
+            dialect = self._session.bind.dialect.name if self._session.bind else ""
+            if dialect == "postgresql":
+                lead_insert = pg_insert(Lead).values(**lead_values).on_conflict_do_nothing(
+                    index_elements=["conversation_id"]
+                )
+                inserted = (await self._session.execute(lead_insert)).rowcount == 1
+            elif dialect == "sqlite":
+                lead_insert = sqlite_insert(Lead).values(**lead_values).on_conflict_do_nothing(
+                    index_elements=["conversation_id"]
+                )
+                inserted = (await self._session.execute(lead_insert)).rowcount == 1
+            else:
+                existing_lead = await self._session.scalar(
+                    select(Lead.id).where(Lead.conversation_id == conversation_id)
+                )
+                inserted = existing_lead is None
+                if inserted:
+                    self._session.add(Lead(**lead_values))
+            if inserted:
+                self._session.add(
+                    AuditEvent(
+                        id=str(uuid4()),
+                        actor_type="system",
+                        action="lead.qualified_handoff_created",
+                        entity_type="lead",
+                        entity_id=lead_values["id"],
+                        after_state={"status": "new", "intent": "buying"},
+                        metadata_json={
+                            "conversation_id": conversation_id,
+                            "handoff": "persisted_before_customer_reply",
+                        },
+                    )
+                )
 
         # A new customer turn makes every earlier unreviewed or approved-but-
         # undispatched reply unsafe to send.

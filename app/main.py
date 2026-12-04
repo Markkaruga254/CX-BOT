@@ -11,7 +11,9 @@ from app.api.health import router as health_router
 from app.api.telegram import router as telegram_router
 from app.config import get_settings
 from app.db.database import Database
+from app.integrations.supabase_auth import SupabaseAuthClient
 from app.integrations.telegram import TelegramClient
+from app.services.staff_authentication import StaffAuthenticationService
 from app.services.telegram_worker import run_telegram_worker
 
 
@@ -60,6 +62,15 @@ async def lifespan(application: FastAPI):
             agent = LeadQualificationAgent(
                 provider=GeminiQualificationProvider(settings)
             )
+            staff_authentication = None
+            if settings.supabase_url and settings.supabase_anon_key:
+                staff_authentication = StaffAuthenticationService(
+                    database=database,
+                    auth=SupabaseAuthClient(
+                        project_url=settings.supabase_url,
+                        anon_key=settings.supabase_anon_key.get_secret_value(),
+                    ),
+                )
             application.state.telegram_processor = TelegramConversationProcessor(
                 database=database,
                 agent=agent,
@@ -68,6 +79,7 @@ async def lifespan(application: FastAPI):
                 ),
                 allowed_user_id=settings.telegram_allowed_user_id,
                 customer_access_mode=settings.telegram_customer_access_mode,
+                staff_authentication=staff_authentication,
             )
             worker_task = asyncio.create_task(
                 run_telegram_worker(

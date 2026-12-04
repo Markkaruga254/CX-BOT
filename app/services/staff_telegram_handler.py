@@ -3,17 +3,22 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from uuid import uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from app.db.database import Database
 from app.db.models import (
     AgencyKnowledge,
     ApprovalRequest,
     AuditEvent,
+    Conversation,
+    ConversationAssignmentEvent,
     FollowUp,
     Lead,
+    Message,
     Opportunity,
     ReplyDraft,
+    StaffMember,
+    StaffTeamMembership,
 )
 from app.db.repository import ConversationRepository
 from app.integrations.telegram import TelegramUpdate
@@ -59,22 +64,48 @@ class StaffTelegramHandler:
 
                 if command in {"/start", "/help"}:
                     return self._help_text()
+                if command == "/dashboard":
+                    return await self._dashboard(session, staff)
+                if command in {"/customers", "/customer-inbox"}:
+                    return await self._customer_inbox(session, staff)
+                if command == "/conversation":
+                    if len(parts) != 2:
+                        return "Usage: /conversation <conversation-id>"
+                    return await self._conversation_detail(session, staff, parts[1])
+                if command == "/assign-conversation":
+                    if staff.role != "admin" and not staff.role.endswith("_manager"):
+                        raise StaffAuthorizationError(
+                            "Only an admin or team manager can assign conversations."
+                        )
+                    if len(parts) != 3:
+                        return "Usage: /assign-conversation <conversation-id> <staff-id>"
+                    return await self._assign_conversation(
+                        session, staff, parts[1], parts[2]
+                    )
                 if command == "/inbox":
                     return await self._inbox(session, staff.role)
                 if command == "/leads":
                     self._require_sales(staff.role)
-                    return await self._leads(session, parts[1] if len(parts) > 1 else None)
+                    return await self._leads(session, staff, parts[1] if len(parts) > 1 else None)
+                if command == "/assign-lead":
+                    if staff.role not in {"admin", "sales_manager"}:
+                        raise StaffAuthorizationError(
+                            "Only an admin or sales manager can assign leads."
+                        )
+                    if len(parts) != 3:
+                        return "Usage: /assign-lead <lead-id> <staff-id>"
+                    return await self._assign_lead(session, staff, parts[1], parts[2])
                 if command == "/lead":
                     self._require_sales(staff.role)
                     if len(parts) != 2:
                         return "Usage: /lead <lead-id>"
-                    return await self._lead_detail(session, parts[1])
+                    return await self._lead_detail(session, staff, parts[1])
                 if command == "/pipeline":
                     self._require_sales(staff.role)
-                    return await self._pipeline(session)
+                    return await self._pipeline(session, staff)
                 if command == "/followups":
                     self._require_sales(staff.role)
-                    return await self._followups(session)
+                    return await self._followups(session, staff)
                 if command == "/knowledge":
                     return await self._knowledge(session, staff.role)
                 if command == "/propose-knowledge":
@@ -153,6 +184,182 @@ class StaffTelegramHandler:
             return f"Approved and completed {action_type} ({reviewed.id[:8]})."
         return f"Approved {action_type} ({reviewed.id[:8]})."
 
+    async def _dashboard(self, session, staff) -> str:
+        visible_staff_ids = await self._visible_staff_ids(session, staff)
+        lead_query = select(Lead.id)
+        conversation_query = select(Conversation.id)
+        follow_up_query = select(FollowUp.id).where(FollowUp.status == "pending")
+        if visible_staff_ids is not None:
+            lead_query = lead_query.where(
+                or_(
+                    Lead.assigned_to_staff_id.in_(visible_staff_ids),
+                    (Lead.assigned_to_staff_id.is_(None) & (Lead.intent == "buying")),
+                )
+            )
+            conversation_query = conversation_query.where(
+                Conversation.assigned_to_staff_id.in_(visible_staff_ids)
+            )
+            follow_up_query = follow_up_query.join(
+                Lead, Lead.id == FollowUp.lead_id
+            ).where(Lead.assigned_to_staff_id.in_(visible_staff_ids))
+        lead_count = await session.scalar(
+            select(func.count()).select_from(Lead).where(Lead.id.in_(lead_query))
+        )
+        conversation_count = await session.scalar(
+            select(func.count()).select_from(Conversation).where(
+                Conversation.id.in_(conversation_query)
+            )
+        )
+        follow_up_count = await session.scalar(
+            select(func.count()).select_from(FollowUp).where(
+                FollowUp.id.in_(follow_up_query)
+            )
+        )
+        return (
+            f"CX-BOT staff dashboard — {staff.display_name}\n"
+            f"Role: {staff.role.replace('_', ' ').title()}\n"
+            f"Assigned customer conversations: {conversation_count or 0}\n"
+            f"Assigned leads: {lead_count or 0}\n"
+            f"Pending follow-ups: {follow_up_count or 0}\n\n"
+            "Use /customers for your customer inbox, /leads for CRM leads, "
+            "or /inbox for pending approvals."
+        )
+
+    async def _customer_inbox(self, session, staff) -> str:
+        query = select(Conversation).order_by(Conversation.updated_at.desc()).limit(10)
+        visible_staff_ids = await self._visible_staff_ids(session, staff)
+        if visible_staff_ids is not None:
+            query = query.where(Conversation.assigned_to_staff_id.in_(visible_staff_ids))
+        conversations = (await session.scalars(query)).all()
+        if not conversations:
+            return "Your assigned customer inbox is clear."
+        lines = ["Assigned customer conversations (most recently active first):"]
+        for conversation in conversations:
+            name = conversation.first_name or conversation.username or "Telegram customer"
+            latest = await session.scalar(
+                select(Message.text)
+                .where(Message.conversation_id == conversation.id)
+                .order_by(Message.sent_at.desc())
+                .limit(1)
+            )
+            lines.append(
+                f"{conversation.id[:8]} · {self._preview(name, 35)} "
+                f"[{conversation.status}] — {self._preview(latest or 'No message text', 75)}"
+            )
+        lines.append("Use /conversation <id> to inspect a conversation.")
+        return "\n".join(lines)[:3800]
+
+    async def _conversation_detail(self, session, staff, prefix: str) -> str:
+        if not re.fullmatch(r"[0-9a-fA-F-]{8,36}", prefix):
+            raise ValueError("Conversation ID must be at least 8 hexadecimal characters.")
+        matches = (
+            await session.scalars(
+                select(Conversation).where(Conversation.id.like(f"{prefix}%"))
+            )
+        ).all()
+        if not matches:
+            raise LookupError("Conversation was not found.")
+        if len(matches) > 1:
+            raise ValueError("Conversation ID prefix is ambiguous; use more characters.")
+        conversation = matches[0]
+        visible_staff_ids = await self._visible_staff_ids(session, staff)
+        if (
+            visible_staff_ids is not None
+            and conversation.assigned_to_staff_id not in visible_staff_ids
+        ):
+            raise LookupError("Conversation was not found in your assigned workload.")
+        messages = (
+            await session.scalars(
+                select(Message)
+                .where(Message.conversation_id == conversation.id)
+                .order_by(Message.sent_at.desc())
+                .limit(8)
+            )
+        ).all()
+        name = conversation.first_name or conversation.username or "Telegram customer"
+        lines = [
+            f"Conversation {conversation.id[:8]} — {conversation.status}",
+            f"Customer: {name}",
+            f"Telegram user ID: {conversation.external_user_id or 'Unavailable'}",
+            "",
+            "Recent messages (newest first):",
+        ]
+        for item in messages:
+            direction = "Customer" if item.direction == "inbound" else "CX-BOT"
+            lines.append(f"{direction}: {self._preview(item.text or '[empty]', 300)}")
+        return "\n".join(lines)[:3800]
+
+    async def _assign_conversation(
+        self, session, actor, conversation_prefix: str, staff_prefix: str
+    ) -> str:
+        if not re.fullmatch(r"[0-9a-fA-F-]{8,36}", conversation_prefix):
+            raise ValueError("Conversation ID must be at least 8 hexadecimal characters.")
+        matches = (
+            await session.scalars(
+                select(Conversation).where(
+                    Conversation.id.like(f"{conversation_prefix}%")
+                )
+            )
+        ).all()
+        if not matches:
+            raise LookupError("Conversation was not found.")
+        if len(matches) > 1:
+            raise ValueError("Conversation ID prefix is ambiguous; use more characters.")
+        conversation = matches[0]
+        visible_staff_ids = await self._visible_staff_ids(session, actor)
+        if (
+            visible_staff_ids is not None
+            and conversation.assigned_to_staff_id is not None
+            and conversation.assigned_to_staff_id not in visible_staff_ids
+        ):
+            raise LookupError("Conversation was not found in your team's workload.")
+        if not re.fullmatch(r"[0-9a-fA-F-]{8,36}", staff_prefix):
+            raise ValueError("Staff ID must be at least 8 hexadecimal characters.")
+        targets = (
+            await session.scalars(
+                select(StaffMember).where(StaffMember.id.like(f"{staff_prefix}%"))
+            )
+        ).all()
+        if not targets:
+            raise LookupError("Staff member was not found.")
+        if len(targets) > 1:
+            raise ValueError("Staff ID prefix is ambiguous; use more characters.")
+        target = targets[0]
+        if not target.is_active:
+            raise ValueError("Choose an active staff member.")
+        if visible_staff_ids is not None and target.id not in visible_staff_ids:
+            raise StaffAuthorizationError(
+                "You can assign conversations only to members of your own team."
+            )
+        previous_staff_id = conversation.assigned_to_staff_id
+        if previous_staff_id == target.id:
+            return "That conversation is already assigned to this staff member."
+        conversation.assigned_to_staff_id = target.id
+        session.add(
+            ConversationAssignmentEvent(
+                id=str(uuid4()),
+                conversation_id=conversation.id,
+                from_staff_id=previous_staff_id,
+                to_staff_id=target.id,
+                changed_by_staff_id=actor.id,
+                reason="staff_portal_assignment",
+            )
+        )
+        session.add(
+            AuditEvent(
+                id=str(uuid4()),
+                actor_type="staff",
+                actor_staff_id=actor.id,
+                action="conversation.assigned",
+                entity_type="conversation",
+                entity_id=conversation.id,
+                before_state={"assigned_to_staff_id": previous_staff_id},
+                after_state={"assigned_to_staff_id": target.id},
+            )
+        )
+        await session.commit()
+        return f"Conversation {conversation.id[:8]} assigned to {target.display_name}."
+
     async def _inbox(self, session, role: str) -> str:
         actions = ApprovalService.ROLE_ACTIONS.get(role, set())
         if not actions:
@@ -218,12 +425,39 @@ class StaffTelegramHandler:
 
     @staticmethod
     def _require_sales(role: str) -> None:
-        if role not in {"admin", "sales"}:
-            raise StaffAuthorizationError("Only admin or sales staff can access CRM operations.")
+        if role not in {"admin", "sales_manager", "sales"}:
+            raise StaffAuthorizationError(
+                "Only admin or sales staff and sales managers can access CRM operations."
+            )
 
-    async def _leads(self, session, status_filter: str | None) -> str:
+    async def _visible_staff_ids(self, session, staff) -> list[str] | None:
+        if staff.role == "admin":
+            return None
+        if staff.role.endswith("_manager"):
+            team_ids = select(StaffTeamMembership.team_id).where(
+                StaffTeamMembership.staff_id == staff.id
+            )
+            member_ids = (
+                await session.scalars(
+                    select(StaffTeamMembership.staff_id).where(
+                        StaffTeamMembership.team_id.in_(team_ids)
+                    )
+                )
+            ).all()
+            return list(set(member_ids) | {staff.id})
+        return [staff.id]
+
+    async def _leads(self, session, staff, status_filter: str | None) -> str:
         allowed = {"new", "contacted", "qualified", "disqualified", "converted"}
         query = select(Lead).order_by(Lead.updated_at.desc()).limit(10)
+        visible_staff_ids = await self._visible_staff_ids(session, staff)
+        if visible_staff_ids is not None:
+            query = query.where(
+                or_(
+                    Lead.assigned_to_staff_id.in_(visible_staff_ids),
+                    (Lead.assigned_to_staff_id.is_(None) & (Lead.intent == "buying")),
+                )
+            )
         if status_filter:
             if status_filter not in allowed:
                 return "Invalid lead status. Use: " + ", ".join(sorted(allowed))
@@ -242,8 +476,46 @@ class StaffTelegramHandler:
         lines.append("Use /lead <id> for details.")
         return "\n".join(lines)[:3800]
 
-    async def _lead_detail(self, session, prefix: str) -> str:
-        lead = await self._find_lead(session, prefix)
+    async def _assign_lead(self, session, actor, lead_prefix: str, staff_prefix: str) -> str:
+        lead = await self._find_lead(session, lead_prefix, actor)
+        if not re.fullmatch(r"[0-9a-fA-F-]{8,36}", staff_prefix):
+            raise ValueError("Staff ID must be at least 8 hexadecimal characters.")
+        staff_matches = (
+            await session.scalars(
+                select(StaffMember).where(StaffMember.id.like(f"{staff_prefix}%"))
+            )
+        ).all()
+        if not staff_matches:
+            raise LookupError("Staff member was not found.")
+        if len(staff_matches) > 1:
+            raise ValueError("Staff ID prefix is ambiguous; use more characters.")
+        target = staff_matches[0]
+        if not target.is_active or target.role not in {"admin", "sales_manager", "sales"}:
+            raise ValueError("Choose an active sales team member.")
+        visible_staff_ids = await self._visible_staff_ids(session, actor)
+        if visible_staff_ids is not None and target.id not in visible_staff_ids:
+            raise StaffAuthorizationError(
+                "You can assign leads only to members of your own team."
+            )
+        previous_staff_id = lead.assigned_to_staff_id
+        lead.assigned_to_staff_id = target.id
+        session.add(
+            AuditEvent(
+                id=str(uuid4()),
+                actor_type="staff",
+                actor_staff_id=actor.id,
+                action="lead.assigned",
+                entity_type="lead",
+                entity_id=lead.id,
+                before_state={"assigned_to_staff_id": previous_staff_id},
+                after_state={"assigned_to_staff_id": target.id},
+            )
+        )
+        await session.commit()
+        return f"Lead {lead.id[:8]} assigned to {target.display_name}."
+
+    async def _lead_detail(self, session, staff, prefix: str) -> str:
+        lead = await self._find_lead(session, prefix, staff)
         opportunities = (
             await session.scalars(
                 select(Opportunity).where(Opportunity.lead_id == lead.id)
@@ -279,19 +551,30 @@ class StaffTelegramHandler:
             )
         return "\n".join(lines)[:3800]
 
-    async def _pipeline(self, session) -> str:
-        lead_rows = (
-            await session.execute(
-                select(Lead.status, func.count(Lead.id)).group_by(Lead.status)
-            )
-        ).all()
-        opportunity_rows = (
-            await session.execute(
-                select(Opportunity.stage, func.count(Opportunity.id)).group_by(
-                    Opportunity.stage
+    async def _pipeline(self, session, staff) -> str:
+        visible_staff_ids = await self._visible_staff_ids(session, staff)
+        lead_query = select(Lead.id)
+        if visible_staff_ids is not None:
+            lead_query = lead_query.where(
+                or_(
+                    Lead.assigned_to_staff_id.in_(visible_staff_ids),
+                    (Lead.assigned_to_staff_id.is_(None) & (Lead.intent == "buying")),
                 )
             )
+        lead_rows = (
+            await session.execute(
+                select(Lead.status, func.count(Lead.id))
+                .where(Lead.id.in_(lead_query))
+                .group_by(Lead.status)
+            )
         ).all()
+        opportunity_query = (
+            select(Opportunity.stage, func.count(Opportunity.id))
+            .join(Lead, Lead.id == Opportunity.lead_id)
+            .where(Lead.id.in_(lead_query))
+            .group_by(Opportunity.stage)
+        )
+        opportunity_rows = (await session.execute(opportunity_query)).all()
         lead_total = sum(count for _, count in lead_rows)
         opportunity_total = sum(count for _, count in opportunity_rows)
         lines = [
@@ -303,16 +586,24 @@ class StaffTelegramHandler:
         ]
         return "\n".join(lines)
 
-    async def _followups(self, session) -> str:
-        rows = (
-            await session.execute(
-                select(FollowUp, Lead)
-                .join(Lead, Lead.id == FollowUp.lead_id)
-                .where(FollowUp.status == "pending")
-                .order_by(FollowUp.due_at.asc())
-                .limit(10)
+    async def _followups(self, session, staff) -> str:
+        query = (
+            select(FollowUp, Lead)
+            .join(Lead, Lead.id == FollowUp.lead_id)
+            .where(FollowUp.status == "pending")
+            .order_by(FollowUp.due_at.asc())
+            .limit(10)
+        )
+        visible_staff_ids = await self._visible_staff_ids(session, staff)
+        if visible_staff_ids is not None:
+            query = query.where(
+                or_(
+                    FollowUp.assigned_to_staff_id.in_(visible_staff_ids),
+                    Lead.assigned_to_staff_id.in_(visible_staff_ids),
+                    (Lead.assigned_to_staff_id.is_(None) & (Lead.intent == "buying")),
+                )
             )
-        ).all()
+        rows = (await session.execute(query)).all()
         if not rows:
             return "No pending follow-ups."
         lines = ["Upcoming follow-ups:"]
@@ -460,7 +751,7 @@ class StaffTelegramHandler:
                 "Usage: /propose-followup <lead-id> <ISO-8601-with-timezone> | "
                 "<description>"
             )
-        lead = await self._find_lead(session, parts[1])
+        lead = await self._find_lead(session, parts[1], staff)
         try:
             due_at = datetime.fromisoformat(parts[2])
         except ValueError as exc:
@@ -516,7 +807,7 @@ class StaffTelegramHandler:
                 "Usage: /propose-opportunity <lead-id> | <title> | "
                 "<amount> [KES]"
             )
-        lead = await self._find_lead(session, fields[0])
+        lead = await self._find_lead(session, fields[0], staff)
         title = fields[1][:255]
         amount_parts = fields[2].split()
         if len(amount_parts) not in {1, 2}:
@@ -569,7 +860,7 @@ class StaffTelegramHandler:
             "Use /inbox to review it."
         )
 
-    async def _find_lead(self, session, prefix: str) -> Lead:
+    async def _find_lead(self, session, prefix: str, staff) -> Lead:
         if not re.fullmatch(r"[0-9a-fA-F-]{8,36}", prefix):
             raise ValueError("Lead ID must be at least 8 hexadecimal characters.")
         matches = (
@@ -579,7 +870,15 @@ class StaffTelegramHandler:
             raise LookupError("Lead was not found.")
         if len(matches) > 1:
             raise ValueError("Lead ID prefix is ambiguous; use more characters.")
-        return matches[0]
+        lead = matches[0]
+        visible_staff_ids = await self._visible_staff_ids(session, staff)
+        if (
+            visible_staff_ids is not None
+            and lead.assigned_to_staff_id not in visible_staff_ids
+            and not (lead.assigned_to_staff_id is None and lead.intent == "buying")
+        ):
+            raise LookupError("Lead was not found in your assigned workload.")
+        return lead
 
     @staticmethod
     def _preview(value: str, limit: int = 110) -> str:
@@ -590,10 +889,15 @@ class StaffTelegramHandler:
     def _help_text() -> str:
         return (
             "CX-BOT staff commands\n"
+            "/dashboard — view your assigned workload\n"
+            "/customers — list assigned customer conversations\n"
+            "/conversation <id> — inspect recent messages for an assigned conversation\n"
+            "/assign-conversation <conversation-id> <staff-id> — assign within your team\n"
             "/inbox — list approvals assigned to your role\n"
             "/approve <id> — approve a CRM action or customer reply\n"
             "/reject <id> <reason> — reject with an audit reason\n"
             "/leads [status] — list leads (admin/sales)\n"
+            "/assign-lead <lead-id> <staff-id> — assign a lead (admin/sales manager)\n"
             "/lead <id> — inspect a lead (admin/sales)\n"
             "/pipeline — view pipeline totals (admin/sales)\n"
             "/followups — list pending follow-ups (admin/sales)\n"

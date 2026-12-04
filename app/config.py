@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     telegram_customer_access_mode: Literal["allowlist", "public"] = "allowlist"
     agency_timezone: str = "Africa/Nairobi"
     database_url: SecretStr | None = None
+    supabase_url: str | None = None
+    supabase_anon_key: SecretStr | None = None
 
     @field_validator("agency_timezone")
     @classmethod
