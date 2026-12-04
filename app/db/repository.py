@@ -1,7 +1,7 @@
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import desc, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -160,7 +160,6 @@ class ConversationRepository:
         )
 
     async def claim_update(self, update_id: str) -> bool:
-        """Atomically claim pending/failed work, or reclaim an expired processing lease."""
         now = datetime.now(UTC)
         stale_before = now - self.PROCESSING_LEASE
         statement = (
@@ -226,6 +225,25 @@ class ConversationRepository:
             )
         )
         return result.scalar_one_or_none()
+
+    async def get_recent_messages(
+        self,
+        conversation_id: str,
+        *,
+        exclude_external_message_id: str,
+        limit: int = 10,
+    ) -> list[Message]:
+        result = await self._session.scalars(
+            select(Message)
+            .where(
+                Message.conversation_id == conversation_id,
+                Message.external_message_id != exclude_external_message_id,
+                Message.text.is_not(None),
+            )
+            .order_by(desc(Message.sent_at))
+            .limit(limit)
+        )
+        return list(reversed(result.all()))
 
     async def save_agent_reply(
         self,
