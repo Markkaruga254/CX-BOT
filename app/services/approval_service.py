@@ -16,6 +16,7 @@ from app.db.models import (
     FollowUp,
     Lead,
     Opportunity,
+    OutboundMessage,
     ReplyDraft,
     StaffMember,
 )
@@ -408,14 +409,29 @@ class ApprovalService:
             request.status = "stale"
             await self._session.commit()
             raise ApprovalError("Reply draft changed; a fresh review is required")
+        outbox = await self._session.scalar(
+            select(OutboundMessage).where(OutboundMessage.reply_draft_id == draft.id)
+        )
+        if outbox is None:
+            outbox = OutboundMessage(
+                id=str(uuid4()),
+                conversation_id=draft.conversation_id,
+                reply_draft_id=draft.id,
+                approval_request_id=request.id,
+                status="pending",
+            )
+            self._session.add(outbox)
+            await self._session.flush()
         draft.status = "approved"
         draft.reviewed_by_staff_id = staff.id
         draft.reviewed_at = now
         draft.updated_at = now
         request.status = "approved"
-        # Sending is deliberately a separate outbox/dispatch step. Approval alone
-        # never makes an external Telegram API call.
-        request.execution_result = {"draft_id": draft.id, "ready_for_dispatch": True}
+        request.execution_result = {
+            "draft_id": draft.id,
+            "outbox_id": outbox.id,
+            "ready_for_dispatch": True,
+        }
 
     def _audit(
         self,
