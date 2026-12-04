@@ -24,16 +24,24 @@ class TelegramConversationProcessor:
         database: Database,
         agent: LeadQualificationAgent,
         telegram: TelegramClient,
-        allowed_user_id: int,
+        allowed_user_id: int | None,
+        customer_access_mode: str = "allowlist",
     ) -> None:
         self._database = database
         self._agent = agent
         self._telegram = telegram
         self._allowed_user_id = allowed_user_id
+        self._customer_access_mode = customer_access_mode
         dispatcher = OutboundMessageDispatcher(database=database, telegram=telegram)
         self._staff_handler = StaffTelegramHandler(
             database=database, dispatcher=dispatcher
         )
+
+    async def _agency_context(self) -> str | None:
+        from app.services.agency_context import AgencyContextService
+
+        async with self._database.sessions() as session:
+            return await AgencyContextService(session).build()
 
     async def process_update(self, update_id: str) -> str | None:
         async with self._database.sessions() as session:
@@ -90,7 +98,10 @@ class TelegramConversationProcessor:
                     )
                 raise
 
-        if message.from_user.id != self._allowed_user_id:
+        if (
+            self._customer_access_mode == "allowlist"
+            and message.from_user.id != self._allowed_user_id
+        ):
             async with self._database.sessions() as session:
                 await ConversationRepository(session).mark_update_processed(update_id)
             return None
