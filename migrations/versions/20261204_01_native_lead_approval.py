@@ -139,6 +139,7 @@ def upgrade() -> None:
         sa.Column("body", sa.Text(), nullable=False),
         sa.Column("status", sa.String(24), nullable=False, server_default="pending"),
         sa.Column("version", sa.Integer(), nullable=False, server_default="1"),
+        sa.Column("conversation_updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("reviewed_by_staff_id", sa.String(36), sa.ForeignKey("staff_members.id", ondelete="SET NULL")),
         sa.Column("reviewed_at", sa.DateTime(timezone=True)),
         sa.Column("sent_message_id", sa.String(128)),
