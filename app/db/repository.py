@@ -99,7 +99,6 @@ class ConversationRepository:
                 or "staff dashboard" in normalized_text
             )
             if staff is not None or is_staff_portal_request:
-
                 # Staff commands are handled separately and must never create a
                 # customer conversation or enter the qualification history.
                 await self._session.commit()
@@ -175,10 +174,20 @@ class ConversationRepository:
         staff = await self._session.scalar(
             select(StaffMember).where(
                 StaffMember.telegram_user_id == telegram_user_id,
-                StaffMember.is_active.is_(True),
             )
         )
         if staff is None:
+            return None
+        if not staff.is_active:
+            await self._session.execute(
+                update(StaffSession)
+                .where(
+                    StaffSession.staff_id == staff.id,
+                    StaffSession.revoked_at.is_(None),
+                )
+                .values(revoked_at=datetime.now(UTC))
+            )
+            await self._session.commit()
             return None
         # Legacy provisioned accounts without an email remain supported during
         # rollout. Email-linked accounts must hold a live, revocable session.
