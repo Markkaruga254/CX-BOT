@@ -7,7 +7,7 @@ CX-BOT is an AI-powered customer-experience and lead-intake agent for marketing 
 1. Receive and persist the Telegram update.
 2. Load the current qualification state and the most recent conversation messages.
 3. Pass the agency profile, recent conversation, known lead facts and latest customer message to Gemini.
-4. Gemini returns a customer-facing response and structured fact extraction in one response.
+4. The backend loads active agency services and verified agency knowledge from PostgreSQL and combines them with the configured agency profile. Gemini returns a customer-facing response and structured fact extraction in one response.
 5. The backend merges facts without erasing previously known values and derives qualification status.
 6. The backend persists qualification state with the conversation and creates a reply draft for staff review.
 7. When qualification is complete, the backend creates a lead-creation approval proposal. It does not create the lead until authorized staff approve the exact proposal.
@@ -35,4 +35,4 @@ Research, support and general information requests should be answered without fo
 
 ## Current limitations
 
-Native lead, opportunity, follow-up, campaign, agency-service and knowledge tables are introduced through reviewed Alembic migrations. Provisioned staff can use Telegram inbox commands to review and approve CRM proposals and customer reply drafts. Approved replies are dispatched through a transactional outbox; ambiguous delivery is not retried automatically. CRM search, pipeline dashboards, campaign-to-revenue reporting and automated follow-up delivery remain future work.
+Native lead, opportunity, follow-up, campaign, agency-service and knowledge tables are introduced through reviewed Alembic migrations. Only active services and verified knowledge records are supplied to Gemini; draft or archived records are excluded. Provisioned staff can use Telegram inbox commands to review and approve CRM proposals and customer reply drafts. Approved replies are dispatched through a transactional outbox; ambiguous delivery is not retried automatically. Staff can inspect leads and pipeline state and propose follow-ups; the follow-up is created only after approval. Campaign attribution, automated follow-up reminders and a web CRM dashboard remain future work.
