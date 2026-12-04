@@ -13,6 +13,36 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Retire old unsent customer replies that were waiting for human review.
+    # They are historical drafts, not fresh messages to send during cutover.
+    op.execute("""
+        UPDATE outbound_messages
+        SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP
+        WHERE status = 'pending'
+          AND approval_request_id IN (
+              SELECT id FROM approval_requests
+              WHERE action_type = 'reply.send'
+                AND status IN ('pending', 'approved')
+          )
+    """)
+    op.execute("""
+        UPDATE reply_drafts
+        SET status = 'stale', updated_at = CURRENT_TIMESTAMP
+        WHERE status IN ('pending', 'approved')
+          AND id IN (
+              SELECT reply_draft_id FROM approval_requests
+              WHERE action_type = 'reply.send'
+                AND status IN ('pending', 'approved')
+                AND reply_draft_id IS NOT NULL
+          )
+    """)
+    op.execute("""
+        UPDATE approval_requests
+        SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP
+        WHERE action_type = 'reply.send'
+          AND status IN ('pending', 'approved')
+    """)
+
     with op.batch_alter_table("outbound_messages") as batch:
         batch.alter_column(
             "approval_request_id",
