@@ -9,7 +9,7 @@ from app.agent.service import LeadQualificationAgent
 from app.db.database import Database
 from app.db.models import OutboundMessage
 from app.db.repository import ConversationRepository
-from app.integrations.telegram import TelegramAPIError, TelegramClient, TelegramUpdate
+from app.integrations.telegram import TelegramClient, TelegramUpdate
 from app.services.outbound_dispatcher import OutboundMessageDispatcher
 from app.services.staff_authentication import StaffLoginError
 from app.services.staff_telegram_handler import StaffTelegramHandler
@@ -132,7 +132,7 @@ class TelegramConversationProcessor:
                         await self._telegram.delete_message(
                             message.chat.id, message.message_id
                         )
-                    except (TelegramAPIError, Exception):
+                    except Exception:
                         # Authentication succeeds independently of Telegram's
                         # best-effort deletion support.
                         pass
