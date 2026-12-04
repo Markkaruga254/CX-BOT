@@ -426,7 +426,12 @@ class StaffTelegramHandler:
         visible_staff_ids = await self._visible_staff_ids(session, staff)
         lead_query = select(Lead.id)
         if visible_staff_ids is not None:
-            lead_query = lead_query.where(Lead.assigned_to_staff_id.in_(visible_staff_ids))
+            lead_query = lead_query.where(
+                or_(
+                    Lead.assigned_to_staff_id.in_(visible_staff_ids),
+                    (Lead.assigned_to_staff_id.is_(None) & (Lead.intent == "buying")),
+                )
+            )
         lead_rows = (
             await session.execute(
                 select(Lead.status, func.count(Lead.id))
