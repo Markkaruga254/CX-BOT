@@ -16,6 +16,7 @@ from app.db.models import (
     ReplyDraft,
     Conversation,
     Message,
+    StaffMember,
     StaffTeamMembership,
 )
 from app.db.repository import ConversationRepository
@@ -75,6 +76,14 @@ class StaffTelegramHandler:
                 if command == "/leads":
                     self._require_sales(staff.role)
                     return await self._leads(session, staff, parts[1] if len(parts) > 1 else None)
+                if command == "/assign-lead":
+                    if staff.role not in {"admin", "sales_manager"}:
+                        raise StaffAuthorizationError(
+                            "Only an admin or sales manager can assign leads."
+                        )
+                    if len(parts) != 3:
+                        return "Usage: /assign-lead <lead-id> <staff-id>"
+                    return await self._assign_lead(session, staff, parts[1], parts[2])
                 if command == "/lead":
                     self._require_sales(staff.role)
                     if len(parts) != 2:
@@ -384,6 +393,44 @@ class StaffTelegramHandler:
             )
         lines.append("Use /lead <id> for details.")
         return "\n".join(lines)[:3800]
+
+    async def _assign_lead(self, session, actor, lead_prefix: str, staff_prefix: str) -> str:
+        lead = await self._find_lead(session, lead_prefix, actor)
+        if not re.fullmatch(r"[0-9a-fA-F-]{8,36}", staff_prefix):
+            raise ValueError("Staff ID must be at least 8 hexadecimal characters.")
+        staff_matches = (
+            await session.scalars(
+                select(StaffMember).where(StaffMember.id.like(f"{staff_prefix}%"))
+            )
+        ).all()
+        if not staff_matches:
+            raise LookupError("Staff member was not found.")
+        if len(staff_matches) > 1:
+            raise ValueError("Staff ID prefix is ambiguous; use more characters.")
+        target = staff_matches[0]
+        if not target.is_active or target.role not in {"admin", "sales_manager", "sales"}:
+            raise ValueError("Choose an active sales team member.")
+        visible_staff_ids = await self._visible_staff_ids(session, actor)
+        if visible_staff_ids is not None and target.id not in visible_staff_ids:
+            raise StaffAuthorizationError(
+                "You can assign leads only to members of your own team."
+            )
+        previous_staff_id = lead.assigned_to_staff_id
+        lead.assigned_to_staff_id = target.id
+        session.add(
+            AuditEvent(
+                id=str(uuid4()),
+                actor_type="staff",
+                actor_staff_id=actor.id,
+                action="lead.assigned",
+                entity_type="lead",
+                entity_id=lead.id,
+                before_state={"assigned_to_staff_id": previous_staff_id},
+                after_state={"assigned_to_staff_id": target.id},
+            )
+        )
+        await session.commit()
+        return f"Lead {lead.id[:8]} assigned to {target.display_name}."
 
     async def _lead_detail(self, session, staff, prefix: str) -> str:
         lead = await self._find_lead(session, prefix, staff)
@@ -767,6 +814,7 @@ class StaffTelegramHandler:
             "/approve <id> — approve a CRM action or customer reply\n"
             "/reject <id> <reason> — reject with an audit reason\n"
             "/leads [status] — list leads (admin/sales)\n"
+            "/assign-lead <lead-id> <staff-id> — assign a lead (admin/sales manager)\n"
             "/lead <id> — inspect a lead (admin/sales)\n"
             "/pipeline — view pipeline totals (admin/sales)\n"
             "/followups — list pending follow-ups (admin/sales)\n"
