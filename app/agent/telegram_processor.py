@@ -113,13 +113,18 @@ class TelegramConversationProcessor:
         is_callback_action = callback is not None
         if is_callback_action:
             if (
-                callback.message is None
+                callback.id is None
+                or callback.message is None
+                or callback.from_user is None
                 or callback.message.chat.type != "private"
                 or callback.from_user.is_bot
             ):
-                await self._telegram.answer_callback_query(
-                    callback.id, text="This staff action is unavailable.", show_alert=True
-                )
+                if callback.id is not None:
+                    await self._telegram.answer_callback_query(
+                        callback.id,
+                        text="This staff action is unavailable.",
+                        show_alert=True,
+                    )
                 return None
             command = STAFF_CALLBACK_COMMANDS.get(callback.data or "")
             if command is None:
