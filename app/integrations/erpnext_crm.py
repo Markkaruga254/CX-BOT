@@ -119,44 +119,46 @@ class ERPNextCRM(CRMPort):
         *,
         lead_id: str,
         title: str,
-        competitor: str,
-        rate: Decimal | str | int,
+        competitor: str | None = None,
+        amount: Decimal | str | int | None = None,
     ) -> str:
         normalized_lead_id = lead_id.strip()
         normalized_title = title.strip()
-        normalized_competitor = competitor.strip()
+        normalized_competitor = (competitor or "").strip()
         if not normalized_lead_id or not normalized_title:
             raise CRMValidationError("An opportunity requires a lead ID and title")
-        if not normalized_competitor:
-            raise CRMValidationError(
-                "An opportunity requires a valid ERPNext Competitor record"
-            )
         if not self._company:
             raise CRMValidationError("ERPNext company must be configured")
 
-        try:
-            normalized_rate = Decimal(str(rate))
-        except (InvalidOperation, ValueError) as exc:
-            raise CRMValidationError("Opportunity rate must be a valid currency amount") from exc
-        if not normalized_rate.is_finite() or normalized_rate < 0:
-            raise CRMValidationError("Opportunity rate must be a finite non-negative amount")
+        normalized_amount: Decimal | None = None
+        if amount is not None:
+            try:
+                normalized_amount = Decimal(str(amount))
+            except (InvalidOperation, ValueError) as exc:
+                raise CRMValidationError(
+                    "Opportunity amount must be a valid currency amount"
+                ) from exc
+            if not normalized_amount.is_finite() or normalized_amount < 0:
+                raise CRMValidationError(
+                    "Opportunity amount must be a finite non-negative amount"
+                )
 
-        # This ERPNext instance has additional required fields: company, transaction_date,
-        # competitor and rate. Do not fabricate a competitor or estimate a deal value.
-        created = await self._client.create_doc(
-            "Opportunity",
-            {
-                "naming_series": self.OPPORTUNITY_NAMING_SERIES,
-                "opportunity_from": "Lead",
-                "party_name": normalized_lead_id,
-                "title": normalized_title[:140],
-                "status": "Open",
-                "company": self._company,
-                "transaction_date": date.today().isoformat(),
-                "competitor": normalized_competitor,
-                "rate": float(normalized_rate),
-            },
-        )
+        values: dict[str, Any] = {
+            "naming_series": self.OPPORTUNITY_NAMING_SERIES,
+            "opportunity_from": "Lead",
+            "party_name": normalized_lead_id,
+            "title": normalized_title[:140],
+            "status": "Open",
+            "company": self._company,
+            "transaction_date": date.today().isoformat(),
+        }
+        if normalized_amount is not None:
+            values["opportunity_amount"] = float(normalized_amount)
+        if normalized_competitor:
+            # ERPNext stores competitors in a child table, not a top-level field.
+            values["competitors"] = [{"competitor": normalized_competitor}]
+
+        created = await self._client.create_doc("Opportunity", values)
         name = created.get("name")
         if not name:
             raise CRMValidationError(
