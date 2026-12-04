@@ -18,6 +18,18 @@ class QualificationExtraction(BaseModel):
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
 
 
+class AgentTurn(BaseModel):
+    """One customer-facing answer plus the facts extracted from that turn."""
+
+    reply: str = Field(min_length=1, max_length=1500)
+    extraction: QualificationExtraction
+
+
+class ConversationMessage(BaseModel):
+    role: Literal["customer", "assistant"]
+    text: str = Field(max_length=4000)
+
+
 class QualificationState(QualificationExtraction):
     status: Literal["new", "in_progress", "qualified"] = "new"
     missing_fields: list[str] = Field(default_factory=list)
@@ -43,6 +55,7 @@ class QualificationRequest(BaseModel):
     conversation_id: str = Field(min_length=1, max_length=128)
     message: str = Field(min_length=1, max_length=4000)
     previous_state: QualificationExtraction | None = None
+    history: list[ConversationMessage] = Field(default_factory=list)
 
 
 class QualificationResponse(BaseModel):
