@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     telegram_bot_token: SecretStr | None = None
     telegram_webhook_secret: SecretStr | None = None
     telegram_agent_enabled: bool = False
+    telegram_allowed_user_id: int | None = None
     cloud_tasks_location: str | None = None
     cloud_tasks_queue: str | None = None
     telegram_task_target_url: str | None = None
