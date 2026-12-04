@@ -4,7 +4,12 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from app.agent.schemas import AgentActionProposal, AgentTurn, QualificationExtraction, QualificationRequest
+from app.agent.schemas import (
+    AgentActionProposal,
+    AgentTurn,
+    QualificationExtraction,
+    QualificationRequest,
+)
 from app.agent.service import LeadQualificationAgent
 from app.db.database import Database
 from app.db.models import (
