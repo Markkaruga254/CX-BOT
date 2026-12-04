@@ -68,17 +68,16 @@ Staff are provisioned by trusted administrators in `staff_members`; this phase i
 
 ## Security boundary
 
-The ten new business tables are backend-only. The migration revokes `anon` and `authenticated` privileges when those Supabase roles exist. They are not intended to be exposed through the Supabase Data API.
+The eleven new business tables are backend-only. The migration revokes `anon` and `authenticated` privileges when those Supabase roles exist. They are not intended to be exposed through the Supabase Data API.
 
 RLS is still disabled on the five pre-existing public conversation tables. Do not apply a blanket RLS change until the actual Cloud Run database role is verified and policies are designed for that role. The administrative connection's `BYPASSRLS` attribute is not evidence of the runtime role. This feature does not change the existing tables' RLS state.
 
 ## Not included in this phase
 
-- Telegram staff inbox and staff-mode command UX.
-- Staff provisioning UI.
-- Staff Telegram inbox commands and transactional outbox delivery are implemented on this branch. CRM search, campaign-to-revenue reporting, staging rollout and manual reconciliation procedures remain separate.
-- Campaign reporting and revenue attribution dashboards.
-- Automated follow-up delivery.
+- Staff provisioning UI; initial staff members are provisioned through a trusted administrator process.
+- CRM search, pipeline dashboards and campaign-to-revenue reporting.
+- Automated follow-up delivery and reminder scheduling.
+- Automated reconciliation tooling for outbox rows marked `unknown`; those require manual confirmation before retry.
 - Cloud Run deployment, Secret Manager changes, Telegram agent activation or production rollout.
 
 These remain separate, reviewable milestones.
