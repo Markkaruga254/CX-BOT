@@ -4,7 +4,8 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from app.agent.schemas import AgentActionProposal
+from app.agent.schemas import AgentActionProposal, AgentTurn, QualificationExtraction, QualificationRequest
+from app.agent.service import LeadQualificationAgent
 from app.db.database import Database
 from app.db.models import (
     ApprovalRequest,
@@ -128,3 +129,36 @@ async def test_agent_actions_become_approval_requests_not_direct_crm_writes():
             assert follow_up.due_at.astimezone(UTC).hour == 7
     finally:
         await database.close()
+
+
+@pytest.mark.asyncio
+async def test_agent_returns_only_schema_validated_action_proposals():
+    class Provider:
+        async def respond(
+            self, *, message, previous_state, history, agency_context=None
+        ):
+            return AgentTurn(
+                reply="I can ask the team to call you at that time.",
+                extraction=QualificationExtraction(
+                    service_interest="SEO",
+                    intent="buying",
+                ),
+                actions=[
+                    AgentActionProposal(
+                        action_type="follow_up.create",
+                        due_at="2027-01-15T10:00:00+03:00",
+                        description="Call the customer about SEO",
+                    )
+                ],
+            )
+
+    agent = LeadQualificationAgent(Provider())
+    result = await agent.handle(
+        QualificationRequest(
+            conversation_id="agent-action-conversation",
+            message="Please call me on 15 January at 10am",
+        )
+    )
+    assert len(result.actions) == 1
+    assert result.actions[0].action_type == "follow_up.create"
+    assert result.actions[0].due_at.utcoffset().total_seconds() == 10800
