@@ -12,8 +12,6 @@ from app.api.telegram import router as telegram_router
 from app.config import get_settings
 from app.db.database import Database
 from app.integrations.cloud_tasks import CloudTasksQueue
-from app.integrations.erpnext import ERPNextClient
-from app.integrations.erpnext_crm import ERPNextCRM
 from app.integrations.telegram import TelegramClient
 
 
@@ -52,9 +50,6 @@ async def lifespan(application: FastAPI):
                     settings.telegram_task_service_account_email
                 ),
                 "TELEGRAM_TASK_OIDC_AUDIENCE": settings.telegram_task_oidc_audience,
-                "ERPNEXT_BASE_URL": settings.erpnext_base_url,
-                "ERPNEXT_API_KEY": settings.erpnext_api_key,
-                "ERPNEXT_API_SECRET": settings.erpnext_api_secret,
             }
             missing = [name for name, value in required.items() if not value]
             if missing:
@@ -70,15 +65,7 @@ async def lifespan(application: FastAPI):
                 service_account_email=settings.telegram_task_service_account_email,
                 audience=settings.telegram_task_oidc_audience,
             )
-            erpnext = ERPNextClient(
-                base_url=settings.erpnext_base_url,
-                api_key=settings.erpnext_api_key.get_secret_value(),
-                api_secret=settings.erpnext_api_secret.get_secret_value(),
-            )
-            agent = LeadQualificationAgent(
-                provider=VertexQualificationProvider(settings),
-                crm=ERPNextCRM(erpnext, company=settings.erpnext_company),
-            )
+            agent = LeadQualificationAgent(provider=VertexQualificationProvider(settings))
             application.state.telegram_processor = TelegramConversationProcessor(
                 database=database,
                 agent=agent,
@@ -93,7 +80,7 @@ async def lifespan(application: FastAPI):
 
 
 settings = get_settings()
-app = FastAPI(title=settings.app_name, version="0.7.0", lifespan=lifespan)
+app = FastAPI(title=settings.app_name, version="0.8.0", lifespan=lifespan)
 app.include_router(health_router)
 app.include_router(agent_router, prefix=settings.api_prefix)
 app.include_router(telegram_router, prefix=settings.api_prefix)
