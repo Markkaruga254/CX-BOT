@@ -247,7 +247,7 @@ class QualifiedProvider:
 
 
 @pytest.mark.asyncio
-async def test_qualified_conversation_does_not_create_crm_or_approval_records():
+async def test_qualified_conversation_creates_lead_before_handoff_without_approval():
     database = Database("sqlite+aiosqlite:///:memory:")
     await database.initialize()
     update = make_update(779)
@@ -268,9 +268,13 @@ async def test_qualified_conversation_does_not_create_crm_or_approval_records():
     try:
         await processor.process_update(str(update.update_id))
         async with database.sessions() as session:
-            lead_count = await session.scalar(select(Lead.id))
+            lead = await session.scalar(select(Lead))
             requests = (await session.scalars(select(ApprovalRequest))).all()
-            assert lead_count is None
+            assert lead is not None
+            assert lead.conversation_id is not None
+            assert lead.contact_name == "Nia"
+            assert lead.service_interest == "social media marketing"
+            assert lead.status == "new"
             assert requests == []
             draft = await session.scalar(select(ReplyDraft))
             assert draft is not None
