@@ -23,6 +23,11 @@ class Database:
         "approval_requests",
         "outbound_messages",
         "audit_events",
+        "staff_teams",
+        "staff_team_memberships",
+        "staff_sessions",
+        "staff_login_challenges",
+        "conversation_assignment_events",
     )
 
     def __init__(self, database_url: str) -> None:
