@@ -62,7 +62,9 @@ async def test_processor_qualifies_persists_and_sends_reply_once():
 
     client = TelegramClient("test-token", transport=httpx.MockTransport(telegram_handler))
     agent = LeadQualificationAgent(FakeProvider(), MockCRM())
-    processor = TelegramConversationProcessor(database=database, agent=agent, telegram=client)
+    processor = TelegramConversationProcessor(
+        database=database, agent=agent, telegram=client, allowed_user_id=88
+    )
 
     try:
         reply = await processor.process_update(str(update.update_id))
@@ -126,6 +128,7 @@ async def test_processor_ignores_non_private_and_bot_messages():
         database=database,
         agent=LeadQualificationAgent(FakeProvider(), MockCRM()),
         telegram=client,
+        allowed_user_id=88,
     )
     group = TelegramUpdate.model_validate(
         {
@@ -151,8 +154,21 @@ async def test_processor_ignores_non_private_and_bot_messages():
             },
         }
     )
+    unauthorized = TelegramUpdate.model_validate(
+        {
+            "update_id": 3,
+            "message": {
+                "message_id": 3,
+                "date": 1,
+                "from": {"id": 999, "first_name": "Not allowed"},
+                "chat": {"id": 999, "type": "private"},
+                "text": "please qualify me",
+            },
+        }
+    )
     try:
         assert await processor.process(group) is None
         assert await processor.process(bot_message) is None
+        assert await processor.process(unauthorized) is None
     finally:
         await database.close()
