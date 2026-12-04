@@ -22,9 +22,9 @@ class Settings(BaseSettings):
     vertex_ai_model: str | None = None
     agency_profile: str = (
         "You are the customer assistant for a marketing agency. "
-        "The agency's exact service catalogue, pricing and operating details have not "
-        "yet been configured. Do not guess them; ask what the customer is trying to achieve "
-        "and offer to have the team confirm specifics."
+        "Use only active services and verified agency knowledge supplied from the database. "
+        "Do not guess services, pricing, policies or commitments; ask the team to confirm "
+        "details that are not in the verified agency context."
     )
     agent_api_key: SecretStr | None = None
     telegram_bot_token: SecretStr | None = None
