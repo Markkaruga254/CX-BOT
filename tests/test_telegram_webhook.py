@@ -93,3 +93,48 @@ async def test_webhook_returns_retryable_error_when_database_missing(monkeypatch
         )
 
     assert response.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_public_customer_mode_accepts_non_allowlisted_webhook(monkeypatch):
+    database = Database("sqlite+aiosqlite:///:memory:")
+    await database.initialize()
+    app.state.database = database
+    app.state.telegram_task_queue = None
+    monkeypatch.setattr(
+        telegram_api,
+        "get_settings",
+        lambda: Settings(
+            telegram_webhook_secret=SecretStr("webhook-secret"),
+            telegram_agent_enabled=True,
+            telegram_customer_access_mode="public",
+        ),
+    )
+    payload = {
+        **PAYLOAD,
+        "update_id": 502,
+        "message": {
+            **PAYLOAD["message"],
+            "from": {"id": 777001, "first_name": "New Customer"},
+            "chat": {"id": 777001, "type": "private"},
+        },
+    }
+    transport = httpx.ASGITransport(app=app)
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.post(
+                "/api/v1/webhooks/telegram",
+                json=payload,
+                headers={"X-Telegram-Bot-Api-Secret-Token": "webhook-secret"},
+            )
+        assert response.status_code == 202
+        assert response.json()["status"] == "stored"
+        async with database.sessions() as session:
+            conversation = await session.scalar(
+                select(Message).where(Message.external_message_id == "25")
+            )
+            assert conversation is not None
+    finally:
+        app.state.database = None
+        app.state.telegram_task_queue = None
+        await database.close()
