@@ -102,6 +102,51 @@ async def test_processor_autonomously_sends_customer_reply_without_approval():
 
 
 @pytest.mark.asyncio
+async def test_worker_recovers_queued_reply_after_processing_commit():
+    database = Database("sqlite+aiosqlite:///:memory:")
+    await database.initialize()
+    update = make_update(7771)
+    async with database.sessions() as session:
+        await ConversationRepository(session).record_telegram_update(update)
+        conversation = await ConversationRepository(session).get_telegram_conversation("88")
+        await ConversationRepository(session).save_agent_turn(
+            conversation_id=conversation.id,
+            update_id=str(update.update_id),
+            qualification_state={"status": "in_progress", "service_interest": "marketing"},
+            reply="Hello, I can help with your marketing enquiry.",
+        )
+
+    sent = []
+
+    def telegram_handler(request):
+        sent.append(request)
+        return httpx.Response(
+            200,
+            json={"ok": True, "result": {"message_id": 9901, "chat": {"id": 88}}},
+        )
+
+    processor = TelegramConversationProcessor(
+        database=database,
+        agent=LeadQualificationAgent(FakeProvider()),
+        telegram=TelegramClient("test-token", transport=httpx.MockTransport(telegram_handler)),
+        allowed_user_id=88,
+    )
+    try:
+        assert await processor.process_update(str(update.update_id)) is None
+        outcomes = await processor.dispatch_pending_outbox()
+        assert outcomes == ["sent"]
+        assert len(sent) == 1
+        async with database.sessions() as session:
+            draft = await session.scalar(select(ReplyDraft))
+            outbox = await session.scalar(select(OutboundMessage))
+            assert draft.status == "sent"
+            assert outbox.status == "sent"
+            assert outbox.approval_request_id is None
+    finally:
+        await database.close()
+
+
+@pytest.mark.asyncio
 async def test_update_claim_is_exclusive_and_failed_work_can_retry():
     database = Database("sqlite+aiosqlite:///:memory:")
     await database.initialize()
