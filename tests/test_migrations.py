@@ -88,6 +88,24 @@ async def test_alembic_migrations_preserve_existing_telegram_rows(tmp_path, monk
         }.issubset(set(table_names))
 
         async with migrated_engine.connect() as connection:
+            outbound_columns = await connection.run_sync(
+                lambda sync_connection: inspect(sync_connection).get_columns("outbound_messages")
+            )
+            reply_constraints = await connection.run_sync(
+                lambda sync_connection: inspect(sync_connection).get_check_constraints(
+                    "reply_drafts"
+                )
+            )
+        approval_column = next(
+            column for column in outbound_columns if column["name"] == "approval_request_id"
+        )
+        assert approval_column["nullable"] is True
+        assert "queued" in next(
+            item["sqltext"] for item in reply_constraints
+            if item["name"] == "ck_reply_draft_status"
+        )
+
+        async with migrated_engine.connect() as connection:
             conversation_count = await connection.scalar(
                 select(func.count()).select_from(Conversation)
             )

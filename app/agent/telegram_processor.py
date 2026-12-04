@@ -1,3 +1,5 @@
+from sqlalchemy import select
+
 from app.agent.schemas import (
     ConversationMessage,
     QualificationExtraction,
@@ -5,6 +7,7 @@ from app.agent.schemas import (
 )
 from app.agent.service import LeadQualificationAgent
 from app.db.database import Database
+from app.db.models import OutboundMessage
 from app.db.repository import ConversationRepository
 from app.integrations.telegram import TelegramClient, TelegramUpdate
 from app.services.outbound_dispatcher import OutboundMessageDispatcher
@@ -16,7 +19,7 @@ class UpdateAlreadyProcessing(RuntimeError):
 
 
 class TelegramConversationProcessor:
-    """Processes one persisted private-chat update and saves a staff-reviewable reply draft."""
+    """Processes a customer update and autonomously delivers the generated reply."""
 
     def __init__(
         self,
@@ -32,10 +35,26 @@ class TelegramConversationProcessor:
         self._telegram = telegram
         self._allowed_user_id = allowed_user_id
         self._customer_access_mode = customer_access_mode
-        dispatcher = OutboundMessageDispatcher(database=database, telegram=telegram)
+        self._dispatcher = OutboundMessageDispatcher(database=database, telegram=telegram)
         self._staff_handler = StaffTelegramHandler(
-            database=database, dispatcher=dispatcher
+            database=database, dispatcher=self._dispatcher
         )
+
+    async def dispatch_pending_outbox(self, *, batch_size: int = 5) -> list[str]:
+        """Recover queued replies after a process restart without retrying uncertain sends."""
+        async with self._database.sessions() as session:
+            result = await session.scalars(
+                select(OutboundMessage.id)
+                .where(OutboundMessage.status == "pending")
+                .order_by(OutboundMessage.created_at.asc())
+                .limit(batch_size)
+            )
+            outbox_ids = list(result.all())
+
+        outcomes = []
+        for outbox_id in outbox_ids:
+            outcomes.append(await self._dispatcher.dispatch(outbox_id))
+        return outcomes
 
     async def _agency_context(self) -> str | None:
         from app.services.agency_context import AgencyContextService
@@ -153,15 +172,20 @@ class TelegramConversationProcessor:
                 agency_context=await self._agency_context(),
             )
             async with self._database.sessions() as session:
-                await ConversationRepository(session).save_agent_turn(
+                draft_id = await ConversationRepository(session).save_agent_turn(
                     conversation_id=result.conversation_id,
                     update_id=update_id,
                     qualification_state=result.qualification.model_dump(),
                     reply=result.reply,
-                    actions=[
-                        action.model_dump(mode="json") for action in result.actions
-                    ],
+                    actions=[],
                 )
+                outbox_id = await session.scalar(
+                    select(OutboundMessage.id).where(
+                        OutboundMessage.reply_draft_id == draft_id
+                    )
+                )
+            if outbox_id is not None:
+                await self._dispatcher.dispatch(outbox_id)
             return result.reply
         except Exception as exc:
             async with self._database.sessions() as session:
