@@ -291,6 +291,7 @@ class ReplyDraft(Base):
     body: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False)
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    conversation_updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     reviewed_by_staff_id: Mapped[str | None] = mapped_column(
         ForeignKey("staff_members.id", ondelete="SET NULL")
     )
