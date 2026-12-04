@@ -392,7 +392,7 @@ class OutboundMessage(Base):
         ForeignKey("reply_drafts.id", ondelete="CASCADE"), nullable=False
     )
     approval_request_id: Mapped[str | None] = mapped_column(
-        ForeignKey("approval_requests.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("approval_requests.id", ondelete="CASCADE"), nullable=True
     )
     status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False)
     attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
