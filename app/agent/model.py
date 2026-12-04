@@ -1,8 +1,8 @@
 import json
+from typing import Protocol
 
 from google import genai
 from google.genai import types
-from typing import Protocol
 
 from app.agent.schemas import QualificationAssessment
 from app.config import Settings
