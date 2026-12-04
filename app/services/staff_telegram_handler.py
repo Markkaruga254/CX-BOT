@@ -1,6 +1,6 @@
 import re
-from decimal import Decimal, InvalidOperation
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from uuid import uuid4
 
 from sqlalchemy import func, select
