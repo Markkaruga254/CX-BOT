@@ -1,0 +1,315 @@
+from datetime import UTC, datetime
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.db.models import (
+    ApprovalRequest,
+    AuditEvent,
+    Base,
+    Conversation,
+    Lead,
+    ReplyDraft,
+    StaffMember,
+)
+from app.services.approval_service import (
+    ApprovalError,
+    ApprovalService,
+    StaffAuthorizationError,
+)
+
+
+@pytest.fixture
+async def session_factory():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    yield factory
+    await engine.dispose()
+
+
+def lead_payload(conversation_id: str) -> dict:
+    return {
+        "conversation_id": conversation_id,
+        "contact_name": "Nia",
+        "business_name": "Nia Studio",
+        "contact_phone": "+254700000001",
+        "contact_email": None,
+        "service_interest": "social media marketing",
+        "budget_range": "KES 20,000-30,000",
+        "timeline": "this month",
+        "location": "Mombasa",
+        "intent": "buying",
+        "summary": "Interested in a monthly social media package",
+        "confidence": 0.94,
+        "source_channel": "telegram",
+        "status": "qualified",
+    }
+
+
+@pytest.mark.asyncio
+async def test_sales_approval_creates_lead_and_audit_event(session_factory):
+    async with session_factory() as session:
+        conversation = Conversation(
+            id=str(uuid4()),
+            channel="telegram",
+            external_chat_id="1001",
+            status="open",
+            qualification_state={"status": "qualified"},
+        )
+        staff = StaffMember(
+            id=str(uuid4()),
+            telegram_user_id=7001,
+            display_name="Sales reviewer",
+            role="sales",
+            is_active=True,
+        )
+        session.add_all([conversation, staff])
+        await session.flush()
+
+        payload = lead_payload(conversation.id)
+        approval = ApprovalRequest(
+            id=str(uuid4()),
+            action_type="lead.create",
+            status="pending",
+            target_type="lead",
+            conversation_id=conversation.id,
+            idempotency_key=f"lead.create:{conversation.id}",
+            payload=payload,
+            payload_hash=ApprovalService._hash_payload(payload),
+        )
+        session.add(approval)
+        await session.commit()
+
+        reviewed = await ApprovalService(session).review(
+            request_id=approval.id,
+            telegram_user_id=7001,
+            approve=True,
+        )
+
+        lead = await session.scalar(select(Lead).where(Lead.conversation_id == conversation.id))
+        audit = await session.scalar(
+            select(AuditEvent).where(AuditEvent.action == "lead.created")
+        )
+        assert reviewed.status == "executed"
+        assert lead is not None
+        assert lead.contact_name == "Nia"
+        assert lead.status == "qualified"
+        assert audit is not None
+        assert audit.actor_staff_id == staff.id
+        assert audit.approval_request_id == approval.id
+
+
+@pytest.mark.asyncio
+async def test_marketing_role_cannot_approve_crm_write(session_factory):
+    async with session_factory() as session:
+        conversation = Conversation(
+            id=str(uuid4()),
+            channel="telegram",
+            external_chat_id="1002",
+            status="open",
+            qualification_state={},
+        )
+        staff = StaffMember(
+            id=str(uuid4()),
+            telegram_user_id=7002,
+            display_name="Marketing reviewer",
+            role="marketing",
+            is_active=True,
+        )
+        session.add_all([conversation, staff])
+        await session.flush()
+        payload = lead_payload(conversation.id)
+        approval = ApprovalRequest(
+            id=str(uuid4()),
+            action_type="lead.create",
+            status="pending",
+            target_type="lead",
+            conversation_id=conversation.id,
+            idempotency_key=f"lead.create:{conversation.id}",
+            payload=payload,
+            payload_hash=ApprovalService._hash_payload(payload),
+        )
+        session.add(approval)
+        await session.commit()
+
+        with pytest.raises(StaffAuthorizationError):
+            await ApprovalService(session).review(
+                request_id=approval.id,
+                telegram_user_id=7002,
+                approve=True,
+            )
+        assert await session.scalar(select(Lead.id)) is None
+
+
+@pytest.mark.asyncio
+async def test_reply_approval_marks_ready_but_never_sends_message(session_factory):
+    async with session_factory() as session:
+        conversation = Conversation(
+            id=str(uuid4()),
+            channel="telegram",
+            external_chat_id="1003",
+            status="open",
+            qualification_state={},
+        )
+        staff = StaffMember(
+            id=str(uuid4()),
+            telegram_user_id=7003,
+            display_name="Marketing reviewer",
+            role="marketing",
+            is_active=True,
+        )
+        session.add_all([conversation, staff])
+        await session.flush()
+
+        draft = ReplyDraft(
+            id=str(uuid4()),
+            conversation_id=conversation.id,
+            source_update_id="9001",
+            body="Thanks for reaching out. Our team will follow up.",
+            status="pending",
+        )
+        session.add(draft)
+        await session.flush()
+        payload = {
+            "draft_id": draft.id,
+            "conversation_id": conversation.id,
+            "source_update_id": "9001",
+            "body": draft.body,
+        }
+        approval = ApprovalRequest(
+            id=str(uuid4()),
+            action_type="reply.send",
+            status="pending",
+            target_type="reply_draft",
+            target_id=draft.id,
+            conversation_id=conversation.id,
+            reply_draft_id=draft.id,
+            idempotency_key="reply.send:9001",
+            payload=payload,
+            payload_hash=ApprovalService._hash_payload(payload),
+        )
+        session.add(approval)
+        await session.commit()
+
+        reviewed = await ApprovalService(session).review(
+            request_id=approval.id,
+            telegram_user_id=7003,
+            approve=True,
+        )
+        await session.refresh(draft)
+        assert reviewed.status == "approved"
+        assert draft.status == "approved"
+        assert draft.sent_message_id is None
+        assert draft.reviewed_by_staff_id == staff.id
+
+
+@pytest.mark.asyncio
+async def test_rejected_reply_requires_reason_and_records_rejection(session_factory):
+    async with session_factory() as session:
+        conversation = Conversation(
+            id=str(uuid4()),
+            channel="telegram",
+            external_chat_id="1004",
+            status="open",
+            qualification_state={},
+        )
+        staff = StaffMember(
+            id=str(uuid4()),
+            telegram_user_id=7004,
+            display_name="Admin reviewer",
+            role="admin",
+            is_active=True,
+        )
+        session.add_all([conversation, staff])
+        await session.flush()
+        draft = ReplyDraft(
+            id=str(uuid4()),
+            conversation_id=conversation.id,
+            source_update_id="9002",
+            body="Unverified pricing promise",
+            status="pending",
+        )
+        session.add(draft)
+        await session.flush()
+        payload = {"draft_id": draft.id, "body": draft.body}
+        approval = ApprovalRequest(
+            id=str(uuid4()),
+            action_type="reply.send",
+            status="pending",
+            target_type="reply_draft",
+            target_id=draft.id,
+            conversation_id=conversation.id,
+            reply_draft_id=draft.id,
+            idempotency_key="reply.send:9002",
+            payload=payload,
+            payload_hash=ApprovalService._hash_payload(payload),
+        )
+        session.add(approval)
+        await session.commit()
+
+        with pytest.raises(ValueError, match="reason is required"):
+            await ApprovalService(session).review(
+                request_id=approval.id,
+                telegram_user_id=7004,
+                approve=False,
+            )
+        rejected = await ApprovalService(session).review(
+            request_id=approval.id,
+            telegram_user_id=7004,
+            approve=False,
+            rejection_reason="Contains an unverified price",
+        )
+        await session.refresh(draft)
+        assert rejected.status == "rejected"
+        assert draft.status == "rejected"
+        assert rejected.rejection_reason == "Contains an unverified price"
+
+
+@pytest.mark.asyncio
+async def test_modified_approval_payload_is_marked_stale(session_factory):
+    async with session_factory() as session:
+        staff = StaffMember(
+            id=str(uuid4()),
+            telegram_user_id=7005,
+            display_name="Admin reviewer",
+            role="admin",
+            is_active=True,
+        )
+        conversation = Conversation(
+            id=str(uuid4()),
+            channel="telegram",
+            external_chat_id="1005",
+            status="open",
+            qualification_state={},
+        )
+        session.add_all([staff, conversation])
+        await session.flush()
+        payload = lead_payload(conversation.id)
+        approval = ApprovalRequest(
+            id=str(uuid4()),
+            action_type="lead.create",
+            status="pending",
+            target_type="lead",
+            conversation_id=conversation.id,
+            idempotency_key="lead.create:tamper",
+            payload=payload,
+            payload_hash=ApprovalService._hash_payload(payload),
+        )
+        session.add(approval)
+        await session.commit()
+
+        approval.payload["contact_name"] = "Changed after review"
+        await session.commit()
+        with pytest.raises(ApprovalError, match="payload changed"):
+            await ApprovalService(session).review(
+                request_id=approval.id,
+                telegram_user_id=7005,
+                approve=True,
+            )
+        await session.refresh(approval)
+        assert approval.status == "stale"
+        assert await session.scalar(select(Lead.id)) is None
