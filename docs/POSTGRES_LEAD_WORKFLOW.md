@@ -17,7 +17,8 @@ The next migration adds:
 - `follow_ups`: staff-owned follow-up tasks linked to leads/opportunities.
 - `reply_drafts`: customer-facing text held for review, never sent by the agent worker.
 - `approval_requests`: immutable action payload snapshot, SHA-256 hash, reviewer and execution state.
-- `audit_events`: append-only record of system/staff actions and approval outcomes.
+- `outbound_messages`: transactional outbox for staff-approved Telegram replies, with sent/failed/unknown states.
+- `audit_events`: record of system/staff actions and approval outcomes.
 
 ## Migration procedure
 
@@ -44,7 +45,8 @@ The model may suggest facts and draft content, but it cannot write directly to t
 4. Every approval proposal has a stable idempotency key and SHA-256 hash of the exact payload.
 5. An active, provisioned staff member must approve or reject the proposal. The backend checks role permissions; a Telegram display name or model output is never an authorization signal.
 6. Lead/opportunity/follow-up approvals execute their native database write in the same transaction as the approval and audit event.
-7. Reply approval changes the draft to `approved` and records the reviewer. It does not send a Telegram message. A later outbox/dispatch worker must perform and reconcile the external send.
+7. Reply approval changes the draft to `approved` and inserts an outbox row in the same transaction.
+8. The staff command then dispatches the approved reply. Success is recorded with the Telegram message ID. Ambiguous network outcomes become `unknown` and are never retried automatically.
 
 Current roles:
 
@@ -74,7 +76,7 @@ RLS is still disabled on the five pre-existing public conversation tables. Do no
 
 - Telegram staff inbox and staff-mode command UX.
 - Staff provisioning UI.
-- Transactional outbox, approved reply delivery and Telegram send reconciliation.
+- Staff Telegram inbox commands and transactional outbox delivery are implemented on this branch; production/staging rollout and manual reconciliation procedures remain separate.
 - Campaign reporting and revenue attribution dashboards.
 - Automated follow-up delivery.
 - Cloud Run deployment, Secret Manager changes, Telegram agent activation or production rollout.
