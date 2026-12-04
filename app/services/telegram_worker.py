@@ -54,7 +54,7 @@ async def run_telegram_worker(
                 except Exception:
                     logger.exception("Telegram update processing failed: %s", update_id)
 
-            await asyncio.sleep(0.25 if update_ids else poll_interval)
+            await asyncio.sleep(poll_interval)
         except asyncio.CancelledError:
             raise
         except Exception:
