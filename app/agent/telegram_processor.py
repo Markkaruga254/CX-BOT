@@ -14,7 +14,7 @@ class UpdateAlreadyProcessing(RuntimeError):
 
 
 class TelegramConversationProcessor:
-    """Processes one persisted private-chat update and sends its qualification reply."""
+    """Processes one persisted private-chat update and saves a staff-reviewable reply draft."""
 
     def __init__(
         self,
@@ -101,15 +101,12 @@ class TelegramConversationProcessor:
                     history=history,
                 )
             )
-            sent = await self._telegram.send_message(message.chat.id, result.reply)
-            telegram_message_id = str(sent["message_id"])
             async with self._database.sessions() as session:
-                await ConversationRepository(session).save_agent_reply(
+                await ConversationRepository(session).save_agent_turn(
                     conversation_id=result.conversation_id,
                     update_id=update_id,
                     qualification_state=result.qualification.model_dump(),
                     reply=result.reply,
-                    external_message_id=telegram_message_id,
                 )
             return result.reply
         except Exception as exc:
