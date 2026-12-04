@@ -7,7 +7,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "20261204_01"
-down_revision = None
+down_revision = "20261204_00"
 branch_labels = None
 depends_on = None
 
@@ -203,15 +203,28 @@ def upgrade() -> None:
     )
 
     # Keep these tables backend-only. New Supabase tables are not Data API
-    # exposed by default; explicitly revoke browser roles as defense in depth.
-    for table in (
-        "staff_members", "campaigns", "agency_services", "agency_knowledge",
-        "leads", "opportunities", "follow_ups", "reply_drafts",
-        "approval_requests", "audit_events",
-    ):
-        op.execute(
-            f'REVOKE ALL PRIVILEGES ON TABLE public."{table}" FROM anon, authenticated'
-        )
+    # exposed by default; revoke browser roles when running inside Supabase.
+    op.execute("""
+        DO $block$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
+               AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+                REVOKE ALL PRIVILEGES ON TABLE
+                    public.staff_members,
+                    public.campaigns,
+                    public.agency_services,
+                    public.agency_knowledge,
+                    public.leads,
+                    public.opportunities,
+                    public.follow_ups,
+                    public.reply_drafts,
+                    public.approval_requests,
+                    public.audit_events
+                FROM anon, authenticated;
+            END IF;
+        END
+        $block$;
+    """)
 
 
 def downgrade() -> None:
