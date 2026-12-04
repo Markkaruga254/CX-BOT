@@ -1,10 +1,11 @@
+# ruff: noqa: E501
 """Add native lead management and staff approval foundation.
 
 Revision ID: 20261204_01
 Revises:
 """
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 
 revision = "20261204_01"
 down_revision = "20261204_00"
