@@ -200,6 +200,45 @@ def upgrade() -> None:
     )
     op.create_index("ix_approval_requests_status_created_at", "approval_requests", ["status", "created_at"])
     op.create_table(
+        "outbound_messages",
+        sa.Column("id", sa.String(36), primary_key=True),
+        sa.Column(
+            "conversation_id",
+            sa.String(36),
+            sa.ForeignKey("conversations.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
+        sa.Column(
+            "reply_draft_id",
+            sa.String(36),
+            sa.ForeignKey("reply_drafts.id", ondelete="CASCADE"),
+            nullable=False,
+            unique=True,
+        ),
+        sa.Column(
+            "approval_request_id",
+            sa.String(36),
+            sa.ForeignKey("approval_requests.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
+        sa.Column("status", sa.String(24), nullable=False, server_default="pending"),
+        sa.Column("attempt_count", sa.Integer(), nullable=False, server_default="0"),
+        sa.Column("last_error", sa.Text()),
+        sa.Column("telegram_message_id", sa.String(128)),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column("sent_at", sa.DateTime(timezone=True)),
+        sa.CheckConstraint(
+            "status IN ('pending', 'sending', 'sent', 'failed', 'unknown', 'cancelled')",
+            name="ck_outbound_message_status",
+        ),
+    )
+    op.create_index(
+        "ix_outbound_messages_status_created_at",
+        "outbound_messages",
+        ["status", "created_at"],
+    )
+    op.create_table(
         "audit_events",
         sa.Column("id", sa.String(36), primary_key=True),
         sa.Column("actor_type", sa.String(16), nullable=False),
