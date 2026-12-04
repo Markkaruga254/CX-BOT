@@ -9,7 +9,7 @@ from app.agent.service import LeadQualificationAgent
 from app.db.database import Database
 from app.db.models import OutboundMessage
 from app.db.repository import ConversationRepository
-from app.integrations.telegram import TelegramClient, TelegramUpdate
+from app.integrations.telegram import TelegramAPIError, TelegramClient, TelegramUpdate
 from app.services.outbound_dispatcher import OutboundMessageDispatcher
 from app.services.staff_authentication import StaffLoginError
 from app.services.staff_telegram_handler import StaffTelegramHandler
@@ -127,6 +127,15 @@ class TelegramConversationProcessor:
                     except StaffLoginError as exc:
                         response = f"Staff sign-in could not be completed: {exc}"
                 await self._telegram.send_message(message.chat.id, response)
+                if normalized_text.startswith("/staff verify"):
+                    try:
+                        await self._telegram.delete_message(
+                            message.chat.id, message.message_id
+                        )
+                    except (TelegramAPIError, Exception):
+                        # Authentication succeeds independently of Telegram's
+                        # best-effort deletion support.
+                        pass
                 async with self._database.sessions() as session:
                     await ConversationRepository(session).mark_update_processed(update_id)
                 return response
