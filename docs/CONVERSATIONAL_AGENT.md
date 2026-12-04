@@ -1,6 +1,6 @@
 # Conversational agent behavior
 
-CX-BOT is an AI-powered customer-experience and revenue-operations agent for marketing agencies. It is not intended to be a static FAQ bot or a three-question form.
+CX-BOT is an AI-powered customer-experience and lead-intake agent for marketing agencies. It is not intended to be a static FAQ bot or a three-question form.
 
 ## Per-message flow
 
@@ -9,8 +9,8 @@ CX-BOT is an AI-powered customer-experience and revenue-operations agent for mar
 3. Pass the agency profile, recent conversation, known lead facts and latest customer message to Gemini.
 4. Gemini returns a customer-facing response and structured fact extraction in one response.
 5. The backend merges facts without erasing previously known values and derives qualification status.
-6. The backend creates an ERPNext Lead only for buying intent with a service interest, contact name or phone, and timeline.
-7. Confirm CRM creation to the customer only after ERPNext confirms success.
+6. The backend persists qualification state with the conversation for staff review.
+7. No external CRM/ERP write or automated follow-up is performed by this milestone.
 
 The /start and /help commands return a deterministic welcome message and do not invoke Gemini.
 
@@ -24,14 +24,14 @@ The default profile is intentionally conservative. It does not invent a service 
 
 ## Qualification policy
 
-A Lead is eligible only when all conditions hold:
+An enquiry is qualified only when all conditions hold:
 - service_interest is known;
 - contact_name or contact_phone is known;
 - timeline is known;
 - intent is buying.
 
-Research, support and general information requests should be answered without forcing lead qualification.
+Research, support and general information requests should be answered without forcing qualification. Qualification state is stored with the conversation and remains subject to staff review.
 
 ## Current limitations
 
-This milestone adds contextual conversation and extraction. It does not yet implement arbitrary CRM tool calling, CRM search, Opportunity progression, scheduled follow-up execution, campaign attribution, staff inbox or autonomous sales decisions. Those remain separate controlled workflows and must not be represented as already available to the customer.
+This milestone does not create external CRM records, create opportunities, schedule follow-ups, attribute campaigns, provide a staff inbox or make autonomous sales decisions. Those are separate workflows for later implementation and must not be represented as available to customers.
