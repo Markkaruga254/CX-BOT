@@ -34,6 +34,7 @@ class LeadQualificationAgent:
             )
 
         respond = getattr(self._provider, "respond", None)
+        actions = []
         if respond is not None:
             turn: AgentTurn = await respond(
                 message=request.message,
@@ -43,6 +44,7 @@ class LeadQualificationAgent:
             )
             extracted = turn.extraction
             reply = turn.reply
+            actions = turn.actions
         else:
             extracted = await self._provider.extract(
                 message=request.message,
@@ -83,4 +85,5 @@ class LeadQualificationAgent:
             reply=reply,
             qualification=state,
             lead_id=None,
+            actions=actions,
         )
