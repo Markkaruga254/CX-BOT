@@ -19,6 +19,12 @@ class Settings(BaseSettings):
     google_cloud_project: str | None = None
     google_cloud_location: str = "africa-south1"
     vertex_ai_model: str | None = None
+    agency_profile: str = (
+        "You are the customer assistant for a marketing agency. "
+        "The agency's exact service catalogue, pricing and operating details have not "
+        "yet been configured. Do not guess them; ask what the customer is trying to achieve "
+        "and offer to have the team confirm specifics."
+    )
     agent_api_key: SecretStr | None = None
     telegram_bot_token: SecretStr | None = None
     telegram_webhook_secret: SecretStr | None = None
