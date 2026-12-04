@@ -26,7 +26,7 @@ This handoff supersedes the older ERPNext/CRM integration notes. CX-BOT is now b
 - Google Secret Manager for runtime credentials.
 - Backend authorization and validation are authoritative; Gemini has no direct database or credential access.
 
-The existing Telegram ingestion, message persistence, contextual agent and Cloud Tasks worker remain in place. Customer replies are drafts until approved by active staff. Provisioned staff use Telegram `/inbox`, `/approve` and `/reject` commands. Approved replies are dispatched through a durable outbox; ambiguous delivery is never retried automatically. Qualified enquiries become lead proposals; no lead row is created before staff approval. The operations runtime adds database-backed verified agency context, an explicit public/allowlist customer access policy, CRM lead/pipeline read commands and approval-gated follow-up proposals.
+The existing Telegram ingestion, message persistence, contextual agent and Cloud Tasks worker remain in place. Customer replies are drafts until approved by active staff. Provisioned staff use Telegram `/inbox`, `/approve` and `/reject` commands. Approved replies are dispatched through a durable outbox; ambiguous delivery is never retried automatically. Qualified enquiries become lead proposals; no lead row is created before staff approval. The operations runtime adds database-backed verified agency context, an explicit public/allowlist customer access policy, CRM lead/pipeline read commands, approval-gated follow-up proposals and an admin-controlled agency knowledge lifecycle.
 
 ## Repository state
 
@@ -82,6 +82,16 @@ Approval rules:
 - A new customer message makes older unreviewed reply drafts stale.
 - Approving a lead proposal creates the native lead record and audit event atomically.
 - Approving a reply draft creates an outbox row in the same transaction. The staff command dispatches it and records the Telegram message ID. Ambiguous delivery is marked `unknown` and must be manually checked before any retry.
+
+## Current staff operations
+
+- `/leads [status]`, `/lead <id>`, `/pipeline`, `/followups`: admin/sales CRM reads.
+- `/propose-followup <lead-id> <ISO-8601-with-timezone> | <description>`: creates an approval request, not a follow-up.
+- `/propose-knowledge <category> | <question> | <answer> | <source>`: saves unverified knowledge as a draft.
+- `/knowledge`: shows verified knowledge; admins also see drafts.
+- `/verify-knowledge <id>` and `/archive-knowledge <id>`: admin-only knowledge lifecycle actions. Every change is audited.
+
+Customer access is controlled by `TELEGRAM_CUSTOMER_ACCESS_MODE`. The default `allowlist` mode admits only the configured test Telegram user and active staff. `public` mode admits all private customer chats and must only be selected for an explicitly approved pilot after the database, agency knowledge and staff approval workflow are ready.
 
 ## Safety rules
 
