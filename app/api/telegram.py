@@ -15,7 +15,8 @@ async def receive_telegram_update(
     request: Request,
     x_telegram_bot_api_secret_token: str | None = Header(default=None),
 ) -> dict[str, int | str | bool]:
-    configured_secret = get_settings().telegram_webhook_secret
+    settings = get_settings()
+    configured_secret = settings.telegram_webhook_secret
     if configured_secret is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -39,6 +40,27 @@ async def receive_telegram_update(
             detail="Invalid Telegram update payload",
         ) from exc
 
+    message = update.message
+    eligible = (
+        message is not None
+        and message.chat.type == "private"
+        and message.from_user is not None
+        and not message.from_user.is_bot
+        and bool(message.text and message.text.strip())
+    )
+
+    # Staging agent traffic is restricted before persistence or task creation.
+    if (
+        settings.telegram_agent_enabled
+        and eligible
+        and message.from_user.id != settings.telegram_allowed_user_id
+    ):
+        return {
+            "status": "ignored",
+            "update_id": update.update_id,
+            "has_message": True,
+        }
+
     database = getattr(request.app.state, "database", None)
     if database is None:
         raise HTTPException(
@@ -61,14 +83,6 @@ async def receive_telegram_update(
             detail="Could not persist Telegram update",
         ) from exc
 
-    message = update.message
-    eligible = (
-        message is not None
-        and message.chat.type == "private"
-        and message.from_user is not None
-        and not message.from_user.is_bot
-        and bool(message.text and message.text.strip())
-    )
     task_queue = getattr(request.app.state, "telegram_task_queue", None)
     if eligible and task_queue is not None and not processed:
         try:
