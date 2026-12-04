@@ -285,7 +285,7 @@ class ConversationRepository:
         reply: str,
         actions: list[dict] | None = None,
     ) -> str:
-        """Persist qualification, a customer reply draft, and approval proposals atomically."""
+        """Persist qualification and queue one autonomous customer reply atomically."""
         conversation = await self._session.get(Conversation, conversation_id)
         if conversation is None:
             raise LookupError("Telegram conversation no longer exists")
@@ -313,15 +313,15 @@ class ConversationRepository:
             for request in old_requests:
                 request.status = "stale"
                 request.updated_at = now
-                outbox = await self._session.scalar(
-                    select(OutboundMessage).where(
-                        OutboundMessage.reply_draft_id == old_draft.id,
-                        OutboundMessage.status == "pending",
-                    )
+            outbox = await self._session.scalar(
+                select(OutboundMessage).where(
+                    OutboundMessage.reply_draft_id == old_draft.id,
+                    OutboundMessage.status == "pending",
                 )
-                if outbox is not None:
-                    outbox.status = "cancelled"
-                    outbox.updated_at = now
+            )
+            if outbox is not None:
+                outbox.status = "cancelled"
+                outbox.updated_at = now
 
         draft = await self._session.scalar(
             select(ReplyDraft).where(ReplyDraft.source_update_id == update_id)
