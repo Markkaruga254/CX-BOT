@@ -27,8 +27,8 @@ class TelegramMessage(BaseModel):
 
 
 class TelegramCallbackQuery(BaseModel):
-    id: str
-    from_user: TelegramUser = Field(alias="from")
+    id: str | None = None
+    from_user: TelegramUser | None = Field(default=None, alias="from")
     message: TelegramMessage | None = None
     data: str | None = None
 
