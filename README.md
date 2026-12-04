@@ -18,16 +18,19 @@ CX-BOT connects customer conversations on Telegram to a verified agency profile.
 1. A prospect messages the agency through Telegram.
 2. The webhook authenticates and durably stores the update; Cloud Tasks dispatches it to the worker.
 3. The agent loads recent conversation history, known qualification facts and the approved agency profile.
-4. Gemini answers the customer's actual question and extracts new lead facts in one structured response.
+4. Gemini drafts a contextual customer response and extracts new lead facts in one structured response.
 5. The backend merges facts and persists qualification state with the conversation.
-6. A qualified enquiry is ready for staff review; no external CRM record or follow-up is created automatically.
+6. The reply is stored as a staff-reviewable draft; it is not sent automatically.
+7. A qualified enquiry creates a lead proposal. A native lead record is created only after authorized staff approval.
 
 ## Current agent capabilities
 
 - Telegram webhook authentication and durable message persistence.
 - Cloud Tasks worker with OIDC verification, atomic processing claims and retries.
 - Recent conversation history supplied to Gemini.
-- Natural customer-facing responses and structured fact extraction in one model call.
+- Contextual customer-response drafts and structured fact extraction in one model call.
+- Native PostgreSQL lead, opportunity, follow-up, campaign, agency-service and knowledge schema, introduced through reviewed Alembic migrations.
+- Staff approval requests, exact-payload review, role checks and audit events.
 - Multi-turn qualification state that preserves previously known facts.
 - Explicit /start and /help welcome handling.
 - Configurable AGENCY_PROFILE containing verified agency knowledge.
@@ -44,13 +47,15 @@ An enquiry is considered qualified when service interest, a contact name or phon
 
 ## Development
 
-Requirements: Python 3.12+ and pip.
+Requirements: Python 3.12+, pip and PostgreSQL for migration testing. SQLite remains supported for isolated unit tests.
 
     python -m venv .venv
     source .venv/bin/activate
     pip install -r requirements-dev.txt
     cp .env.example .env
     uvicorn app.main:app --reload
+
+Run schema migrations against the configured PostgreSQL database with `alembic upgrade head`. The first migration adopts the existing conversation tables without modifying their rows; the next migration adds the native lead-management tables. Hosted schema changes are never run automatically at application startup.
 
 Run checks with:
 
@@ -65,4 +70,4 @@ See docs/STAGING_DEPLOYMENT.md and docs/cloud-tasks-setup.md for the active stag
 
 ## Roadmap
 
-A native lead-management workflow in PostgreSQL, staff approval controls, audit history, CRM search, opportunity tracking, scheduled follow-ups, campaign attribution and a staff inbox are future milestones. Do not represent them as currently available.
+The first PostgreSQL lead-management foundation is being introduced on its feature branch. Staff inbox commands, Telegram staff-mode UX, approved-reply dispatch/outbox reconciliation, CRM search, campaign-to-revenue reporting and controlled staging rollout remain subsequent milestones. Do not represent those capabilities as live until implemented and verified.
