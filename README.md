@@ -35,6 +35,7 @@ CX-BOT connects customer conversations on Telegram to a verified agency profile.
 - Configurable allowlist/public customer access mode; allowlist remains the safe default.
 - Staff CRM operations: lead search/detail, pipeline summary, follow-up list and approval-gated follow-up proposals.
 - Staff-managed agency knowledge lifecycle: propose, admin-verify and archive knowledge; only verified facts reach Gemini.
+- Bounded Gemini action proposals for opportunities and follow-ups, persisted as approval requests rather than executed directly.
 - Multi-turn qualification state that preserves previously known facts.
 - Explicit /start and /help welcome handling.
 - Configurable AGENCY_PROFILE containing verified agency knowledge.
