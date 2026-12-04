@@ -57,12 +57,15 @@ synthetic, clearly labelled test data only:
 | Confirm only one Lead exists for the test conversation ID | Passed |
 | Create ToDo linked to the synthetic Lead | Passed |
 | Read back linked ToDo | Passed |
+| Create Opportunity linked to the synthetic Lead | Passed |
+| Read back Opportunity and amount in KES | Passed |
 
 Synthetic records retained for MVP demonstration:
 
 - Lead: `CRM-LEAD-2026-00002`
 - Conversation ID: `CXBOT-MVP-VERIFY-20261204-1139Z`
 - ToDo: `3099sdoov7`
+- Opportunity: `CRM-OPP-2026-00002` (KES 1,000 synthetic amount)
 
 The records are explicitly labelled as CX-BOT synthetic tests and contain no
 real customer information. The integration role intentionally has no Delete
@@ -79,14 +82,31 @@ permission, so these records were not removed through the integration account.
   conversation idempotency key.
 - Existing Leads created manually may leave this field empty.
 
+## Opportunity mapping
+
+The live Opportunity DocType uses these fields:
+
+- Required: `naming_series`, `opportunity_from`, `party_name`, `status`,
+  `company`, and `transaction_date`.
+- Optional amount: `opportunity_amount`.
+- Optional competitor links: `competitors` child table, with each row containing
+  a `competitor` Link to the Competitor DocType.
+
+Do not send top-level `competitor` or `rate` fields. The current integration
+maps a supplied amount to `opportunity_amount` and a supplied competitor to
+the `competitors` child table. Both are optional in the live ERPNext schema.
+The integration role already has Opportunity Read/Create/Write permission.
+Competitor lookup is not needed for the basic MVP Opportunity path when no
+competitor is supplied.
+
 ## Remaining integration validation
 
 The live API has now verified Lead creation, conversation ID population,
-read-back, uniqueness enforcement, and ToDo creation. The remaining work is to
-exercise the application-level Telegram-to-ERPNext workflow in staging and
-validate any Opportunity workflow using a valid Competitor record and an
-explicit rate. Keep the Telegram agent disabled until the staging workflow
-checks pass; do not activate production automation as part of this MVP test.
+read-back, uniqueness enforcement, ToDo creation, and Opportunity creation.
+The remaining work is to exercise the application-level Telegram-to-ERPNext
+workflow in staging. Keep the Telegram agent disabled until the staging
+workflow checks pass; do not activate production automation as part of this
+MVP test.
 
 For deployments managed as code, create the equivalent `Custom Field` record
 for DocType `Lead` with `fieldtype=Data`, `fieldname=custom_cxbot_conversation_id`,
