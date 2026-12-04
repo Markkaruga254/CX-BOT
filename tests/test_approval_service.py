@@ -588,8 +588,8 @@ async def test_outbox_cancels_approved_reply_if_customer_writes_again():
     import httpx
 
     from app.db.database import Database
-    from app.integrations.telegram import TelegramClient, TelegramUpdate
     from app.db.repository import ConversationRepository
+    from app.integrations.telegram import TelegramClient, TelegramUpdate
     from app.services.outbound_dispatcher import OutboundMessageDispatcher
 
     database = Database("sqlite+aiosqlite:///:memory:")
