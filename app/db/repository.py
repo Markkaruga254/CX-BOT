@@ -23,6 +23,7 @@ from app.db.models import (
     TelegramUpdateReceipt,
 )
 from app.integrations.telegram import TelegramUpdate
+from app.services.staff_portal_routing import is_staff_portal_request
 
 
 class ConversationRepository:
@@ -90,18 +91,8 @@ class ConversationRepository:
 
         if message.from_user is not None:
             staff = await self.get_active_staff(message.from_user.id)
-            normalized_text = (message.text or "").strip().lower()
-            staff_commands = {"/dashboard", "/customers", "/customer-inbox", "/conversation", "/assign-conversation", "/inbox", "/approve", "/reject", "/leads", "/lead", "/pipeline", "/followups", "/knowledge", "/propose-knowledge", "/verify-knowledge", "/archive-knowledge", "/propose-followup", "/propose-opportunity", "/assign-lead"}
-            command_name = normalized_text.split(maxsplit=1)[0].split("@", maxsplit=1)[0]
-            is_staff_portal_request = (
-                normalized_text.startswith("/staff")
-                or command_name in staff_commands
-                or normalized_text in {"/admin", "/portal"}
-                or "admin portal" in normalized_text
-                or "staff portal" in normalized_text
-                or "staff dashboard" in normalized_text
-            )
-            if staff is not None or is_staff_portal_request:
+            portal_request = is_staff_portal_request(message.text or "")
+            if staff is not None or portal_request:
                 # Staff commands are handled separately and must never create a
                 # customer conversation or enter the qualification history.
                 await self._session.commit()
