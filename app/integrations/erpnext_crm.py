@@ -15,6 +15,7 @@ class ERPNextCRM(CRMPort):
     """Maps approved CX-BOT workflows to the verified ERPNext CRM schema."""
 
     OPPORTUNITY_NAMING_SERIES = "CRM-OPP-.YYYY.-"
+    CONVERSATION_ID_FIELD = "custom_cxbot_conversation_id"
 
     def __init__(
         self,
@@ -37,20 +38,38 @@ class ERPNextCRM(CRMPort):
         )
         return matches[0] if matches else None
 
+    async def find_lead_by_conversation_id(
+        self, conversation_id: str
+    ) -> dict[str, Any] | None:
+        normalized_id = conversation_id.strip()
+        if not normalized_id:
+            raise CRMValidationError("A conversation ID is required for CRM idempotency")
+        matches = await self._client.list_docs(
+            "Lead",
+            fields=["name", self.CONVERSATION_ID_FIELD],
+            filters=[[self.CONVERSATION_ID_FIELD, "=", normalized_id]],
+            limit_page_length=2,
+        )
+        if len(matches) > 1:
+            raise CRMValidationError(
+                "ERPNext returned multiple Leads for a unique CX-BOT conversation ID"
+            )
+        return matches[0] if matches else None
+
     async def create_lead(
         self, *, conversation_id: str, qualification: QualificationState
     ) -> str:
-        # Conversation-to-CRM idempotency must be persisted by the orchestration layer.
-        del conversation_id
+        normalized_conversation_id = conversation_id.strip()
+        if not normalized_conversation_id:
+            raise CRMValidationError("A conversation ID is required for CRM idempotency")
         if qualification.status != "qualified":
             raise CRMValidationError("Only qualified conversations may create CRM leads")
 
-        phone = qualification.contact_phone.strip() if qualification.contact_phone else ""
-        if phone:
-            existing = await self.find_lead_by_phone(phone)
-            if existing and existing.get("name"):
-                return str(existing["name"])
+        existing = await self.find_lead_by_conversation_id(normalized_conversation_id)
+        if existing and existing.get("name"):
+            return str(existing["name"])
 
+        phone = qualification.contact_phone.strip() if qualification.contact_phone else ""
         contact = (qualification.contact_name or "").strip()
         business = (qualification.business_name or "").strip()
         if not contact and not business and not phone:
@@ -62,6 +81,7 @@ class ERPNextCRM(CRMPort):
         values: dict[str, Any] = {
             "first_name": name_parts[0],
             "status": "Lead",
+            self.CONVERSATION_ID_FIELD: normalized_conversation_id,
         }
         if len(name_parts) == 2:
             values["last_name"] = name_parts[1]
@@ -70,9 +90,27 @@ class ERPNextCRM(CRMPort):
         if phone:
             values["mobile_no"] = phone
 
-        created = await self._client.create_doc("Lead", values)
+        try:
+            created = await self._client.create_doc("Lead", values)
+        except Exception as create_error:
+            # A unique-field conflict or an ambiguous network failure may mean another
+            # request already created the Lead. Resolve by the unique conversation key.
+            try:
+                existing = await self.find_lead_by_conversation_id(
+                    normalized_conversation_id
+                )
+            except Exception:
+                raise create_error from None
+            if existing and existing.get("name"):
+                return str(existing["name"])
+            raise create_error
+
         name = created.get("name")
         if not name:
+            # Recover if ERPNext committed the insert but the response was incomplete.
+            existing = await self.find_lead_by_conversation_id(normalized_conversation_id)
+            if existing and existing.get("name"):
+                return str(existing["name"])
             raise CRMValidationError("ERPNext created a Lead without returning its name")
         return str(name)
 
