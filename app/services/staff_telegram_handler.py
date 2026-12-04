@@ -427,7 +427,7 @@ class StaffTelegramHandler:
     def _require_sales(role: str) -> None:
         if role not in {"admin", "sales_manager", "sales"}:
             raise StaffAuthorizationError(
-                "Only sales staff and sales managers can access CRM operations."
+                "Only admin or sales staff and sales managers can access CRM operations."
             )
 
     async def _visible_staff_ids(self, session, staff) -> list[str] | None:
