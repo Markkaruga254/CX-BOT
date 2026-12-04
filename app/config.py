@@ -18,9 +18,6 @@ class Settings(BaseSettings):
     app_env: str = "local"
     log_level: str = "INFO"
     api_prefix: str = "/api/v1"
-    google_cloud_project: str | None = None
-    google_cloud_location: str = "africa-south1"
-    vertex_ai_model: str | None = None
     gemini_api_key: SecretStr | None = None
     gemini_model: str = "gemini-2.5-flash"
     agency_profile: str = (
@@ -36,11 +33,6 @@ class Settings(BaseSettings):
     telegram_allowed_user_id: int | None = None
     telegram_customer_access_mode: Literal["allowlist", "public"] = "allowlist"
     agency_timezone: str = "Africa/Nairobi"
-    cloud_tasks_location: str | None = None
-    cloud_tasks_queue: str | None = None
-    telegram_task_target_url: str | None = None
-    telegram_task_service_account_email: str | None = None
-    telegram_task_oidc_audience: str | None = None
     database_url: SecretStr | None = None
 
     @field_validator("agency_timezone")
@@ -50,13 +42,6 @@ class Settings(BaseSettings):
             ZoneInfo(value)
         except ZoneInfoNotFoundError as exc:
             raise ValueError("AGENCY_TIMEZONE must be a valid IANA timezone.") from exc
-        return value
-
-    @field_validator("telegram_task_target_url", "telegram_task_oidc_audience")
-    @classmethod
-    def require_https_for_task_urls(cls, value: str | None) -> str | None:
-        if value is not None and not value.startswith("https://"):
-            raise ValueError("Cloud Tasks URLs must use HTTPS")
         return value
 
 
