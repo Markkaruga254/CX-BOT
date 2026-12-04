@@ -363,6 +363,7 @@ async def test_provisioned_staff_uses_telegram_inbox_without_customer_conversati
 
 @pytest.mark.asyncio
 async def test_staff_approval_command_dispatches_customer_reply_once():
+    import json
     from datetime import UTC, datetime
     from uuid import uuid4
 
@@ -464,9 +465,8 @@ async def test_staff_approval_command_dispatches_customer_reply_once():
         response = await processor.process_update("9302")
         assert "Reply approved and sent" in response
         assert len(requests) == 2
-        sent_chat_ids = [request.read().decode() for request in requests]
-        assert '"chat_id":1234' in sent_chat_ids[0]
-        assert f'"chat_id":{staff_telegram_id}' in sent_chat_ids[1]
+        sent_chat_ids = [json.loads(request.content)["chat_id"] for request in requests]
+        assert sent_chat_ids == [1234, staff_telegram_id]
         async with database.sessions() as session:
             draft = await session.get(ReplyDraft, approval.reply_draft_id)
             request = await session.get(ApprovalRequest, approval.id)
