@@ -9,21 +9,8 @@ from app.db.database import Database
 from app.db.models import TelegramUpdatePayload, TelegramUpdateProcessing
 
 
-class FakeTaskQueue:
-    def __init__(self):
-        self.update_ids = []
-
-    async def enqueue_telegram_update(self, update_id):
-        self.update_ids.append(update_id)
-
-
-class ProcessorMustNotRun:
-    async def process_update(self, update_id):
-        raise AssertionError("webhook must enqueue, not execute the agent")
-
-
 @pytest.mark.asyncio
-async def test_telegram_webhook_persists_and_enqueues_without_waiting_for_agent(monkeypatch):
+async def test_telegram_webhook_persists_for_postgres_worker_and_deduplicates(monkeypatch):
     import app.api.telegram as telegram_module
 
     monkeypatch.setattr(
@@ -32,16 +19,15 @@ async def test_telegram_webhook_persists_and_enqueues_without_waiting_for_agent(
         lambda: Settings(
             _env_file=None,
             telegram_webhook_secret=SecretStr("webhook-secret"),
+            telegram_agent_enabled=True,
+            telegram_customer_access_mode="public",
         ),
     )
     database = Database("sqlite+aiosqlite:///:memory:")
     await database.initialize()
     app = FastAPI()
     app.include_router(telegram_router, prefix="/api/v1")
-    queue = FakeTaskQueue()
     app.state.database = database
-    app.state.telegram_task_queue = queue
-    app.state.telegram_processor = ProcessorMustNotRun()
 
     payload = {
         "update_id": 987,
@@ -69,7 +55,7 @@ async def test_telegram_webhook_persists_and_enqueues_without_waiting_for_agent(
         assert response.status_code == 202
         assert response.json()["status"] == "queued"
         assert duplicate.status_code == 202
-        assert queue.update_ids == ["987", "987"]
+        assert duplicate.json()["status"] == "duplicate"
         async with database.sessions() as session:
             state = await session.get(TelegramUpdateProcessing, "987")
             assert state.status == "pending"
