@@ -1,3 +1,5 @@
+import hashlib
+import json
 from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import uuid4
@@ -316,13 +318,16 @@ class ApprovalService:
         lead = await self._session.get(Lead, payload["lead_id"])
         if lead is None:
             raise ApprovalError("Follow-up cannot be scheduled without an existing lead")
+        due_at = self._parse_datetime(payload.get("due_at"))
+        if due_at is None:
+            raise ApprovalError("A follow-up due date is required")
         follow_up = FollowUp(
             id=str(uuid4()),
             lead_id=lead.id,
             opportunity_id=payload.get("opportunity_id"),
             assigned_to_staff_id=payload.get("assigned_to_staff_id"),
             description=payload["description"],
-            due_at=self._parse_datetime(payload["due_at"]),
+            due_at=due_at,
             status="pending",
         )
         self._session.add(follow_up)
@@ -383,9 +388,6 @@ class ApprovalService:
 
     @staticmethod
     def _hash_payload(payload: dict) -> str:
-        import hashlib
-        import json
-
         canonical = json.dumps(
             payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
         ).encode("utf-8")
