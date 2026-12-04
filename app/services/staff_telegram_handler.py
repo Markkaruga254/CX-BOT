@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 
 from app.db.database import Database
 from app.db.models import (
+    AgencyKnowledge,
     ApprovalRequest,
     AuditEvent,
     FollowUp,
@@ -73,6 +74,23 @@ class StaffTelegramHandler:
                 if command == "/followups":
                     self._require_sales(staff.role)
                     return await self._followups(session)
+                if command == "/knowledge":
+                    return await self._knowledge(session, staff.role)
+                if command == "/propose-knowledge":
+                    self._require_sales(staff.role)
+                    return await self._propose_knowledge(session, staff, message.text)
+                if command == "/verify-knowledge":
+                    if staff.role != "admin":
+                        raise StaffAuthorizationError("Only admin staff can verify agency knowledge.")
+                    if len(parts) != 2:
+                        return "Usage: /verify-knowledge <knowledge-id>"
+                    return await self._verify_knowledge(session, staff, parts[1])
+                if command == "/archive-knowledge":
+                    if staff.role != "admin":
+                        raise StaffAuthorizationError("Only admin staff can archive agency knowledge.")
+                    if len(parts) != 2:
+                        return "Usage: /archive-knowledge <knowledge-id>"
+                    return await self._archive_knowledge(session, staff, parts[1])
                 if command == "/propose-followup":
                     self._require_sales(staff.role)
                     return await self._propose_followup(session, staff, message.text)
@@ -302,6 +320,130 @@ class StaffTelegramHandler:
             )
         return "\n".join(lines)[:3800]
 
+    async def _knowledge(self, session, role: str) -> str:
+        query = select(AgencyKnowledge).where(
+            AgencyKnowledge.verification_status == "verified"
+        )
+        if role == "admin":
+            query = select(AgencyKnowledge).where(
+                AgencyKnowledge.verification_status.in_(["verified", "draft"])
+            )
+        records = (
+            await session.scalars(
+                query.order_by(AgencyKnowledge.updated_at.desc()).limit(15)
+            )
+        ).all()
+        if not records:
+            return "No agency knowledge records are available."
+        lines = ["Agency knowledge:"]
+        for item in records:
+            lines.append(
+                f"{item.id[:8]} · [{item.verification_status}] {item.category}: "
+                f"{self._preview(item.question, 90)}"
+            )
+        if role == "admin":
+            lines.append("Use /verify-knowledge <id> or /archive-knowledge <id>.")
+        return "\n".join(lines)[:3800]
+
+    async def _propose_knowledge(self, session, staff, command_text: str) -> str:
+        fields = [part.strip() for part in command_text.partition(" ")[2].split("|")]
+        if len(fields) != 4 or not all(fields):
+            return (
+                "Usage: /propose-knowledge <category> | <question> | "
+                "<answer> | <source reference>"
+            )
+        category, question, answer, source = fields
+        if len(category) > 120 or len(question) > 2000 or len(answer) > 5000:
+            raise ValueError("Knowledge fields exceed their allowed length.")
+        record = AgencyKnowledge(
+            id=str(uuid4()),
+            category=category,
+            question=question,
+            answer=answer,
+            source_reference=source[:500],
+            verification_status="draft",
+        )
+        session.add(record)
+        await session.flush()
+        session.add(
+            AuditEvent(
+                id=str(uuid4()),
+                actor_type="staff",
+                actor_staff_id=staff.id,
+                action="agency_knowledge.proposed",
+                entity_type="agency_knowledge",
+                entity_id=record.id,
+                after_state={"verification_status": "draft", "category": category},
+                metadata_json={"source_reference": record.source_reference},
+            )
+        )
+        await session.commit()
+        return (
+            f"Knowledge draft {record.id[:8]} saved. An admin must verify its source "
+            "before Gemini can use it."
+        )
+
+    async def _verify_knowledge(self, session, staff, prefix: str) -> str:
+        record = await self._find_knowledge(session, prefix)
+        if record.verification_status != "draft":
+            raise ValueError("Only draft knowledge can be verified.")
+        now = datetime.now(UTC)
+        record.verification_status = "verified"
+        record.verified_by_staff_id = staff.id
+        record.verified_at = now
+        record.updated_at = now
+        session.add(
+            AuditEvent(
+                id=str(uuid4()),
+                actor_type="staff",
+                actor_staff_id=staff.id,
+                action="agency_knowledge.verified",
+                entity_type="agency_knowledge",
+                entity_id=record.id,
+                before_state={"verification_status": "draft"},
+                after_state={"verification_status": "verified"},
+                metadata_json={"source_reference": record.source_reference},
+            )
+        )
+        await session.commit()
+        return f"Knowledge {record.id[:8]} verified and available to the agent."
+
+    async def _archive_knowledge(self, session, staff, prefix: str) -> str:
+        record = await self._find_knowledge(session, prefix)
+        if record.verification_status == "archived":
+            raise ValueError("Knowledge is already archived.")
+        previous = record.verification_status
+        record.verification_status = "archived"
+        record.updated_at = datetime.now(UTC)
+        session.add(
+            AuditEvent(
+                id=str(uuid4()),
+                actor_type="staff",
+                actor_staff_id=staff.id,
+                action="agency_knowledge.archived",
+                entity_type="agency_knowledge",
+                entity_id=record.id,
+                before_state={"verification_status": previous},
+                after_state={"verification_status": "archived"},
+            )
+        )
+        await session.commit()
+        return f"Knowledge {record.id[:8]} archived and removed from agent context."
+
+    async def _find_knowledge(self, session, prefix: str) -> AgencyKnowledge:
+        if not re.fullmatch(r"[0-9a-fA-F-]{8,36}", prefix):
+            raise ValueError("Knowledge ID must be at least 8 hexadecimal characters.")
+        matches = (
+            await session.scalars(
+                select(AgencyKnowledge).where(AgencyKnowledge.id.like(f"{prefix}%"))
+            )
+        ).all()
+        if not matches:
+            raise LookupError("Agency knowledge record was not found.")
+        if len(matches) > 1:
+            raise ValueError("Knowledge ID prefix is ambiguous; use more characters.")
+        return matches[0]
+
     async def _propose_followup(self, session, staff, command_text: str) -> str:
         left, separator, description = command_text.partition("|")
         parts = left.strip().split()
@@ -388,5 +530,9 @@ class StaffTelegramHandler:
             "/pipeline — view pipeline totals (admin/sales)\n"
             "/followups — list pending follow-ups (admin/sales)\n"
             "/propose-followup <lead-id> <ISO-8601> | <description> — request a follow-up\n"
+            "/knowledge — list verified knowledge (admin also sees drafts)\n"
+            "/propose-knowledge <category> | <question> | <answer> | <source>\n"
+            "/verify-knowledge <id> — admin verifies a source\n"
+            "/archive-knowledge <id> — admin archives a fact\n"
             "/help — show these commands"
         )
