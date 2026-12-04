@@ -40,11 +40,6 @@ async def lifespan(application: FastAPI):
                 "DATABASE_URL": database,
                 "TELEGRAM_BOT_TOKEN": settings.telegram_bot_token,
                 "TELEGRAM_WEBHOOK_SECRET": settings.telegram_webhook_secret,
-                "TELEGRAM_ALLOWED_USER_ID": (
-                    settings.telegram_allowed_user_id
-                    if settings.telegram_customer_access_mode == "allowlist"
-                    else True
-                ),
                 "GOOGLE_CLOUD_PROJECT": settings.google_cloud_project,
                 "VERTEX_AI_MODEL": settings.vertex_ai_model,
                 "CLOUD_TASKS_LOCATION": settings.cloud_tasks_location,
@@ -56,6 +51,11 @@ async def lifespan(application: FastAPI):
                 "TELEGRAM_TASK_OIDC_AUDIENCE": settings.telegram_task_oidc_audience,
             }
             missing = [name for name, value in required.items() if not value]
+            if (
+                settings.telegram_customer_access_mode == "allowlist"
+                and settings.telegram_allowed_user_id is None
+            ):
+                missing.append("TELEGRAM_ALLOWED_USER_ID")
             if missing:
                 raise RuntimeError(
                     "TELEGRAM_AGENT_ENABLED requires: " + ", ".join(missing)
