@@ -5,7 +5,9 @@ from app.agent.schemas import QualifiedLead
 
 
 class CRMPort(Protocol):
-    async def create_or_update_qualified_lead(self, lead: QualifiedLead) -> dict[str, str | None]: ...
+    async def create_or_update_qualified_lead(
+        self, lead: QualifiedLead
+    ) -> dict[str, str | None]: ...
 
 
 class MockCRM:
