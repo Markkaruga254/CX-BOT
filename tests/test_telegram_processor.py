@@ -6,7 +6,15 @@ from app.agent.schemas import QualificationExtraction
 from app.agent.service import LeadQualificationAgent
 from app.agent.telegram_processor import TelegramConversationProcessor
 from app.db.database import Database
-from app.db.models import Conversation, Message, TelegramUpdatePayload, TelegramUpdateProcessing
+from app.db.models import (
+    ApprovalRequest,
+    Conversation,
+    Lead,
+    Message,
+    ReplyDraft,
+    TelegramUpdatePayload,
+    TelegramUpdateProcessing,
+)
 from app.db.repository import ConversationRepository
 from app.integrations.telegram import TelegramClient, TelegramUpdate
 
@@ -36,7 +44,7 @@ def make_update(update_id: int = 777) -> TelegramUpdate:
 
 
 @pytest.mark.asyncio
-async def test_processor_qualifies_persists_and_sends_reply_once():
+async def test_processor_persists_reply_as_pending_staff_draft_without_sending():
     database = Database("sqlite+aiosqlite:///:memory:")
     await database.initialize()
     update = make_update()
@@ -69,13 +77,20 @@ async def test_processor_qualifies_persists_and_sends_reply_once():
         reply = await processor.process_update(str(update.update_id))
         assert reply == "What name or phone number should our team use to reach you?"
         assert await processor.process_update(str(update.update_id)) is None
-        assert len(requests) == 1
-        assert requests[0].url.path.endswith("/sendMessage")
+        assert requests == []
         async with database.sessions() as session:
             conversation = await session.scalar(select(Conversation))
             assert conversation.qualification_state["service_interest"] == "social media marketing"
             messages = (await session.scalars(select(Message))).all()
-            assert len(messages) == 2
+            assert len(messages) == 1
+            draft = await session.scalar(select(ReplyDraft))
+            assert draft.status == "pending"
+            assert draft.body == reply
+            approval = await session.scalar(
+                select(ApprovalRequest).where(ApprovalRequest.action_type == "reply.send")
+            )
+            assert approval.status == "pending"
+            assert approval.reply_draft_id == draft.id
             receipt = await session.get(TelegramUpdateProcessing, "777")
             assert receipt.status == "processed"
             assert await session.get(TelegramUpdatePayload, "777") is None
@@ -169,5 +184,302 @@ async def test_processor_ignores_non_private_and_bot_messages():
         assert await processor.process(group) is None
         assert await processor.process(bot_message) is None
         assert await processor.process(unauthorized) is None
+    finally:
+        await database.close()
+
+
+class QualifiedProvider:
+    async def extract(self, *, message, previous_state):
+        return QualificationExtraction(
+            contact_name="Nia",
+            service_interest="social media marketing",
+            timeline="this month",
+            intent="buying",
+            summary="Wants social media marketing this month",
+            confidence=0.94,
+        )
+
+
+@pytest.mark.asyncio
+async def test_qualified_conversation_creates_lead_proposal_not_a_lead_record():
+    database = Database("sqlite+aiosqlite:///:memory:")
+    await database.initialize()
+    update = make_update(779)
+    async with database.sessions() as session:
+        await ConversationRepository(session).record_telegram_update(update)
+    client = TelegramClient(
+        "test-token",
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(500, json={"ok": False})
+        ),
+    )
+    processor = TelegramConversationProcessor(
+        database=database,
+        agent=LeadQualificationAgent(QualifiedProvider()),
+        telegram=client,
+        allowed_user_id=88,
+    )
+    try:
+        await processor.process_update(str(update.update_id))
+        async with database.sessions() as session:
+            lead_count = await session.scalar(select(Lead.id))
+            requests = (await session.scalars(select(ApprovalRequest))).all()
+            assert lead_count is None
+            assert {item.action_type for item in requests} == {"lead.create", "reply.send"}
+            assert all(item.status == "pending" for item in requests)
+            lead_request = next(item for item in requests if item.action_type == "lead.create")
+            assert lead_request.payload["contact_name"] == "Nia"
+            assert lead_request.payload["conversation_id"]
+    finally:
+        await database.close()
+
+
+@pytest.mark.asyncio
+async def test_new_customer_turn_marks_previous_reply_draft_stale():
+    database = Database("sqlite+aiosqlite:///:memory:")
+    await database.initialize()
+    first = make_update(780)
+    second = make_update(781)
+    second = TelegramUpdate.model_validate(
+        {
+            "update_id": 781,
+            "message": {
+                "message_id": 32,
+                "date": 1796256060,
+                "from": {"id": 88, "first_name": "Nia"},
+                "chat": {"id": 88, "type": "private"},
+                "text": "Can you tell me about pricing?",
+            },
+        }
+    )
+    async with database.sessions() as session:
+        repository = ConversationRepository(session)
+        await repository.record_telegram_update(first)
+        await repository.record_telegram_update(second)
+    client = TelegramClient(
+        "test-token",
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200, json={"ok": True, "result": {"message_id": 1}}
+            )
+        ),
+    )
+    processor = TelegramConversationProcessor(
+        database=database,
+        agent=LeadQualificationAgent(FakeProvider()),
+        telegram=client,
+        allowed_user_id=88,
+    )
+    try:
+        await processor.process_update("780")
+        await processor.process_update("781")
+        async with database.sessions() as session:
+            drafts = (
+                await session.scalars(
+                    select(ReplyDraft).order_by(ReplyDraft.source_update_id)
+                )
+            ).all()
+            assert [draft.status for draft in drafts] == ["stale", "pending"]
+            approvals = (await session.scalars(
+                select(ApprovalRequest)
+                .where(ApprovalRequest.action_type == "reply.send")
+                .order_by(ApprovalRequest.idempotency_key)
+            )).all()
+            assert [item.status for item in approvals] == ["stale", "pending"]
+    finally:
+        await database.close()
+
+
+@pytest.mark.asyncio
+async def test_provisioned_staff_uses_telegram_inbox_without_customer_conversation():
+    from uuid import uuid4
+
+    from app.db.models import StaffMember
+
+    database = Database("sqlite+aiosqlite:///:memory:")
+    await database.initialize()
+    staff_update = TelegramUpdate.model_validate(
+        {
+            "update_id": 9901,
+            "message": {
+                "message_id": 91,
+                "date": 1796256000,
+                "from": {"id": 990, "first_name": "PBM Staff"},
+                "chat": {"id": 990, "type": "private"},
+                "text": "/inbox",
+            },
+        }
+    )
+    requests = []
+
+    def telegram_handler(request):
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "ok": True,
+                "result": {
+                    "message_id": 902,
+                    "chat": {"id": 990},
+                    "text": "Your approval inbox is clear.",
+                },
+            },
+        )
+
+    client = TelegramClient(
+        "test-token", transport=httpx.MockTransport(telegram_handler)
+    )
+    async with database.sessions() as session:
+        session.add(
+            StaffMember(
+                id=str(uuid4()),
+                telegram_user_id=990,
+                display_name="PBM Staff",
+                role="sales",
+                is_active=True,
+            )
+        )
+        await session.commit()
+        await ConversationRepository(session).record_telegram_update(staff_update)
+
+    processor = TelegramConversationProcessor(
+        database=database,
+        agent=LeadQualificationAgent(FakeProvider()),
+        telegram=client,
+        allowed_user_id=88,
+    )
+    try:
+        reply = await processor.process_update("9901")
+        assert reply == "Your approval inbox is clear. No pending requests."
+        assert len(requests) == 1
+        async with database.sessions() as session:
+            assert await session.scalar(select(Conversation.id)) is None
+            state = await session.get(TelegramUpdateProcessing, "9901")
+            assert state.status == "processed"
+            assert await session.get(TelegramUpdatePayload, "9901") is None
+    finally:
+        await database.close()
+
+
+@pytest.mark.asyncio
+async def test_staff_approval_command_dispatches_customer_reply_once():
+    import json
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    from app.db.models import ApprovalRequest, OutboundMessage, ReplyDraft, StaffMember
+    from app.services.approval_service import ApprovalService
+
+    database = Database("sqlite+aiosqlite:///:memory:")
+    await database.initialize()
+    now = datetime.now(UTC)
+    customer_conversation_id = str(uuid4())
+    staff_telegram_id = 991
+    async with database.sessions() as session:
+        conversation = Conversation(
+            id=customer_conversation_id,
+            channel="telegram",
+            external_chat_id="1234",
+            status="open",
+            qualification_state={},
+            updated_at=now,
+        )
+        staff = StaffMember(
+            id=str(uuid4()),
+            telegram_user_id=staff_telegram_id,
+            display_name="PBM Sales",
+            role="sales",
+            is_active=True,
+        )
+        session.add_all([conversation, staff])
+        await session.flush()
+        draft = ReplyDraft(
+            id=str(uuid4()),
+            conversation_id=conversation.id,
+            source_update_id="9301",
+            body="Thanks for your interest. Our team will contact you today.",
+            status="pending",
+            conversation_updated_at=now,
+        )
+        session.add(draft)
+        await session.flush()
+        payload = {
+            "draft_id": draft.id,
+            "conversation_id": conversation.id,
+            "source_update_id": "9301",
+            "body": draft.body,
+            "conversation_updated_at": now.isoformat(),
+        }
+        approval = ApprovalRequest(
+            id=str(uuid4()),
+            action_type="reply.send",
+            status="pending",
+            target_type="reply_draft",
+            target_id=draft.id,
+            conversation_id=conversation.id,
+            reply_draft_id=draft.id,
+            idempotency_key="reply.send:9301",
+            payload=payload,
+            payload_hash=ApprovalService._hash_payload(payload),
+        )
+        session.add(approval)
+        await session.commit()
+
+    staff_update = TelegramUpdate.model_validate(
+        {
+            "update_id": 9302,
+            "message": {
+                "message_id": 932,
+                "date": 1796256000,
+                "from": {"id": staff_telegram_id, "first_name": "PBM Sales"},
+                "chat": {"id": staff_telegram_id, "type": "private"},
+                "text": f"/approve {approval.id[:8]}",
+            },
+        }
+    )
+    requests = []
+
+    def telegram_handler(request):
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "ok": True,
+                "result": {"message_id": 500 + len(requests), "date": 1796256000},
+            },
+        )
+
+    telegram = TelegramClient(
+        "test-token", transport=httpx.MockTransport(telegram_handler)
+    )
+    async with database.sessions() as session:
+        await ConversationRepository(session).record_telegram_update(staff_update)
+
+    processor = TelegramConversationProcessor(
+        database=database,
+        agent=LeadQualificationAgent(FakeProvider()),
+        telegram=telegram,
+        allowed_user_id=88,
+    )
+    try:
+        response = await processor.process_update("9302")
+        assert "Reply approved and sent" in response
+        assert len(requests) == 2
+        sent_chat_ids = [json.loads(request.content)["chat_id"] for request in requests]
+        assert sent_chat_ids == [1234, staff_telegram_id]
+        async with database.sessions() as session:
+            draft = await session.get(ReplyDraft, approval.reply_draft_id)
+            request = await session.get(ApprovalRequest, approval.id)
+            outbox = await session.scalar(select(OutboundMessage))
+            outbound = await session.scalar(
+                select(Message).where(Message.direction == "outbound")
+            )
+            assert draft.status == "sent"
+            assert request.status == "executed"
+            assert outbox.status == "sent"
+            assert outbound.text == draft.body
+            assert await session.scalar(select(Conversation.id).where(
+                Conversation.external_chat_id == str(staff_telegram_id)
+            )) is None
     finally:
         await database.close()

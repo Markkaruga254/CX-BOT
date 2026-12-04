@@ -7,6 +7,8 @@ from app.agent.service import LeadQualificationAgent
 from app.db.database import Database
 from app.db.repository import ConversationRepository
 from app.integrations.telegram import TelegramClient, TelegramUpdate
+from app.services.outbound_dispatcher import OutboundMessageDispatcher
+from app.services.staff_telegram_handler import StaffTelegramHandler
 
 
 class UpdateAlreadyProcessing(RuntimeError):
@@ -14,7 +16,7 @@ class UpdateAlreadyProcessing(RuntimeError):
 
 
 class TelegramConversationProcessor:
-    """Processes one persisted private-chat update and sends its qualification reply."""
+    """Processes one persisted private-chat update and saves a staff-reviewable reply draft."""
 
     def __init__(
         self,
@@ -28,6 +30,10 @@ class TelegramConversationProcessor:
         self._agent = agent
         self._telegram = telegram
         self._allowed_user_id = allowed_user_id
+        dispatcher = OutboundMessageDispatcher(database=database, telegram=telegram)
+        self._staff_handler = StaffTelegramHandler(
+            database=database, dispatcher=dispatcher
+        )
 
     async def process_update(self, update_id: str) -> str | None:
         async with self._database.sessions() as session:
@@ -49,13 +55,46 @@ class TelegramConversationProcessor:
             or message.chat.type != "private"
             or message.from_user is None
             or message.from_user.is_bot
-            or message.from_user.id != self._allowed_user_id
             or message.text is None
             or not message.text.strip()
         ):
             return None
 
         update_id = str(update.update_id)
+        async with self._database.sessions() as session:
+            repository = ConversationRepository(session)
+            staff = await repository.get_active_staff(message.from_user.id)
+
+        if staff is not None:
+            async with self._database.sessions() as session:
+                repository = ConversationRepository(session)
+                if not await repository.claim_update(update_id):
+                    state = await repository.get_update_status(update_id)
+                    if state == "processed":
+                        return None
+                    raise UpdateAlreadyProcessing(
+                        f"Telegram staff update {update_id} is already claimed"
+                    )
+            try:
+                response = await self._staff_handler.handle(update)
+                await self._telegram.send_message(message.chat.id, response)
+                async with self._database.sessions() as session:
+                    await ConversationRepository(session).mark_update_processed(
+                        update_id
+                    )
+                return response
+            except Exception as exc:
+                async with self._database.sessions() as session:
+                    await ConversationRepository(session).mark_update_failed(
+                        update_id, f"{type(exc).__name__}: {exc}"
+                    )
+                raise
+
+        if message.from_user.id != self._allowed_user_id:
+            async with self._database.sessions() as session:
+                await ConversationRepository(session).mark_update_processed(update_id)
+            return None
+
         async with self._database.sessions() as session:
             repository = ConversationRepository(session)
             if not await repository.claim_update(update_id):
@@ -101,15 +140,12 @@ class TelegramConversationProcessor:
                     history=history,
                 )
             )
-            sent = await self._telegram.send_message(message.chat.id, result.reply)
-            telegram_message_id = str(sent["message_id"])
             async with self._database.sessions() as session:
-                await ConversationRepository(session).save_agent_reply(
+                await ConversationRepository(session).save_agent_turn(
                     conversation_id=result.conversation_id,
                     update_id=update_id,
                     qualification_state=result.qualification.model_dump(),
                     reply=result.reply,
-                    external_message_id=telegram_message_id,
                 )
             return result.reply
         except Exception as exc:
