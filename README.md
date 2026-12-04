@@ -18,24 +18,25 @@ CX-BOT connects customer conversations on Telegram to a verified agency profile.
 1. A prospect messages the agency through Telegram.
 2. The webhook authenticates and durably stores the update; Cloud Tasks dispatches it to the worker.
 3. The agent loads recent conversation history, known qualification facts, active agency services and verified agency knowledge.
-4. Gemini drafts a contextual customer response and extracts new lead facts in one structured response.
-5. The backend merges facts and persists qualification state with the conversation.
-6. The reply is stored as a staff-reviewable draft; it is not sent automatically.
-7. A qualified enquiry creates a lead proposal. A native lead record is created only after authorized staff approval.
+4. Gemini generates a contextual customer response and extracts qualification facts in one structured response.
+5. The backend merges facts, persists conversation state, and queues the reply in a durable outbox.
+6. CX-BOT sends the response automatically and records delivery status. No staff approval is required for customer replies.
+7. The bot remains a conversational assistant; it does not create CRM records or execute unrelated business actions from customer messages.
 
 ## Current agent capabilities
 
 - Telegram webhook authentication and durable message persistence.
 - Cloud Tasks worker with OIDC verification, atomic processing claims and retries.
 - Recent conversation history supplied to Gemini.
-- Contextual customer-response drafts and structured fact extraction in one model call.
+- Autonomous customer replies and structured fact extraction in one model call.
+- Durable outbound Telegram delivery with duplicate-send protection and delivery audit events.
 - Native PostgreSQL lead, opportunity, follow-up, campaign, agency-service and knowledge schema, introduced through reviewed Alembic migrations.
-- Staff Telegram inbox, role-checked approvals, exact-payload review, transactional reply outbox and audit events.
+- Staff-only commands remain access-controlled; customer replies do not enter a staff approval inbox.
 - Database-backed verified agency services and knowledge supplied to Gemini at runtime.
 - Configurable allowlist/public customer access mode; allowlist remains the safe default.
 - Staff CRM operations: lead search/detail, pipeline summary, follow-up list and approval-gated follow-up proposals.
 - Staff-managed agency knowledge lifecycle: propose, admin-verify and archive knowledge; only verified facts reach Gemini.
-- Bounded Gemini action proposals for opportunities and follow-ups, persisted as approval requests rather than executed directly.
+- Customer messages never trigger autonomous CRM writes or unrequested follow-up scheduling.
 - Multi-turn qualification state that preserves previously known facts.
 - Explicit /start and /help welcome handling.
 - Configurable AGENCY_PROFILE containing verified agency knowledge.
@@ -75,4 +76,4 @@ See docs/STAGING_DEPLOYMENT.md and docs/cloud-tasks-setup.md for the active stag
 
 ## Roadmap
 
-The PostgreSQL lead-management foundation, staff Telegram inbox and approved-reply outbox are implemented on the feature branch. Campaign attribution, automated follow-up reminders, staff provisioning UI, CRM dashboard and controlled staging rollout remain subsequent milestones. Do not represent unimplemented capabilities as live until verified.
+The Telegram conversation engine, Supabase persistence, autonomous reply delivery and staff access controls are implemented. The bot does not depend on a human approving customer replies. Keep business facts grounded in verified agency data and never invent prices, service commitments or policies.

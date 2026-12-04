@@ -12,7 +12,6 @@ from app.db.models import (
     ApprovalRequest,
     AuditEvent,
     Conversation,
-    Lead,
     Message,
     OutboundMessage,
     ReplyDraft,
@@ -286,7 +285,7 @@ class ConversationRepository:
         reply: str,
         actions: list[dict] | None = None,
     ) -> str:
-        """Persist qualification, a customer reply draft, and approval proposals atomically."""
+        """Persist qualification and queue one autonomous customer reply atomically."""
         conversation = await self._session.get(Conversation, conversation_id)
         if conversation is None:
             raise LookupError("Telegram conversation no longer exists")
@@ -300,7 +299,7 @@ class ConversationRepository:
         pending_drafts = await self._session.scalars(
             select(ReplyDraft).where(
                 ReplyDraft.conversation_id == conversation_id,
-                ReplyDraft.status.in_(["pending", "approved"]),
+                ReplyDraft.status.in_(["pending", "approved", "queued"]),
             )
         )
         for old_draft in pending_drafts:
@@ -314,15 +313,15 @@ class ConversationRepository:
             for request in old_requests:
                 request.status = "stale"
                 request.updated_at = now
-                outbox = await self._session.scalar(
-                    select(OutboundMessage).where(
-                        OutboundMessage.reply_draft_id == old_draft.id,
-                        OutboundMessage.status == "pending",
-                    )
+            outbox = await self._session.scalar(
+                select(OutboundMessage).where(
+                    OutboundMessage.reply_draft_id == old_draft.id,
+                    OutboundMessage.status == "pending",
                 )
-                if outbox is not None:
-                    outbox.status = "cancelled"
-                    outbox.updated_at = now
+            )
+            if outbox is not None:
+                outbox.status = "cancelled"
+                outbox.updated_at = now
 
         draft = await self._session.scalar(
             select(ReplyDraft).where(ReplyDraft.source_update_id == update_id)
@@ -333,205 +332,38 @@ class ConversationRepository:
                 conversation_id=conversation_id,
                 source_update_id=update_id,
                 body=reply,
-                status="pending",
+                status="queued",
                 conversation_updated_at=now,
             )
             self._session.add(draft)
             await self._session.flush()
-            reply_payload = {
-                "draft_id": draft.id,
-                "conversation_id": conversation_id,
-                "source_update_id": update_id,
-                "body": reply,
-                "conversation_updated_at": now.isoformat(),
-            }
             self._session.add(
-                ApprovalRequest(
+                OutboundMessage(
                     id=str(uuid4()),
-                    action_type="reply.send",
-                    status="pending",
-                    target_type="reply_draft",
-                    target_id=draft.id,
                     conversation_id=conversation_id,
                     reply_draft_id=draft.id,
-                    idempotency_key=f"reply.send:{update_id}",
-                    payload=reply_payload,
-                    payload_hash=self._payload_hash(reply_payload),
+                    approval_request_id=None,
+                    status="pending",
                 )
             )
             self._session.add(
                 AuditEvent(
                     id=str(uuid4()),
                     actor_type="system",
-                    action="reply.draft_created",
+                    action="reply.auto_queued",
                     entity_type="reply_draft",
                     entity_id=draft.id,
-                    after_state={"status": "pending", "source_update_id": update_id},
-                    metadata_json={"conversation_id": conversation_id},
-                )
-            )
-
-        # A qualified enquiry is proposed for staff approval; no lead row is
-        # created until an authorized staff member approves the exact snapshot.
-        qualified = qualification_state.get("status") == "qualified"
-        existing_lead = await self._session.scalar(
-            select(Lead).where(Lead.conversation_id == conversation_id)
-        )
-        lead_action = "lead.update" if existing_lead is not None else "lead.create"
-        pending_lead_requests = await self._session.scalars(
-            select(ApprovalRequest).where(
-                ApprovalRequest.conversation_id == conversation_id,
-                ApprovalRequest.action_type.in_(["lead.create", "lead.update"]),
-                ApprovalRequest.status == "pending",
-            )
-        )
-        lead_payload = {
-            key: qualification_state.get(key)
-            for key in (
-                "contact_name",
-                "business_name",
-                "contact_phone",
-                "contact_email",
-                "service_interest",
-                "budget_range",
-                "timeline",
-                "location",
-                "intent",
-                "summary",
-                "confidence",
-            )
-        }
-        lead_payload.update(
-            {
-                "conversation_id": conversation_id,
-                "conversation_updated_at": now.isoformat(),
-                "source_channel": conversation.channel,
-                "status": "qualified",
-            }
-        )
-        lead_hash = self._payload_hash(lead_payload)
-        for request in pending_lead_requests:
-            if not qualified or request.payload_hash != lead_hash:
-                request.status = "stale"
-                request.updated_at = now
-
-        if qualified:
-            idempotency_key = f"{lead_action}:{conversation_id}:{lead_hash}"
-            existing_request = await self._session.scalar(
-                select(ApprovalRequest).where(
-                    ApprovalRequest.idempotency_key == idempotency_key
-                )
-            )
-            if existing_request is None:
-                request_id = str(uuid4())
-                self._session.add(
-                    ApprovalRequest(
-                        id=request_id,
-                        action_type=lead_action,
-                        status="pending",
-                        target_type="lead",
-                        target_id=existing_lead.id if existing_lead else None,
-                        conversation_id=conversation_id,
-                        idempotency_key=idempotency_key,
-                        payload=lead_payload,
-                        payload_hash=lead_hash,
-                    )
-                )
-                self._session.add(
-                    AuditEvent(
-                        id=str(uuid4()),
-                        actor_type="system",
-                        action="lead.approval_requested",
-                        entity_type="lead",
-                        entity_id=existing_lead.id if existing_lead else None,
-                        approval_request_id=request_id,
-                        after_state={"status": "pending", "payload_hash": lead_hash},
-                        metadata_json={"conversation_id": conversation_id},
-                    )
-                )
-
-        # The model may suggest only bounded CRM actions. They become immutable
-        # approval requests; the model never executes a CRM write.
-        if existing_lead is not None:
-            for action in actions or []:
-                action_type = action.get("action_type")
-                if action_type == "opportunity.create":
-                    title = action.get("title")
-                    if not title:
-                        continue
-                    payload = {
-                        "lead_id": existing_lead.id,
-                        "title": title,
-                        "service_name": (
-                            action.get("service_name")
-                            or qualification_state.get("service_interest")
-                        ),
-                        "amount": action.get("amount"),
-                        "currency": action.get("currency") or "KES",
-                        "stage": "discovery",
+                    after_state={"status": "queued", "source_update_id": update_id},
+                    metadata_json={
                         "conversation_id": conversation_id,
-                        "conversation_updated_at": now.isoformat(),
-                    }
-                elif action_type == "follow_up.create":
-                    due_at_value = action.get("due_at")
-                    description = action.get("description")
-                    if not due_at_value or not description:
-                        continue
-                    due_at = datetime.fromisoformat(due_at_value)
-                    if due_at.tzinfo is None:
-                        continue
-                    due_at = due_at.astimezone(UTC)
-                    if due_at <= now:
-                        continue
-                    payload = {
-                        "lead_id": existing_lead.id,
-                        "description": description,
-                        "due_at": due_at.isoformat(),
-                        "assigned_to_staff_id": None,
-                        "conversation_id": conversation_id,
-                        "conversation_updated_at": now.isoformat(),
-                    }
-                else:
-                    continue
+                        "execution_mode": "autonomous",
+                    },
+                )
+            )
 
-                payload_hash = self._payload_hash(payload)
-                idempotency_key = f"{action_type}:{update_id}:{payload_hash}"
-                existing_action = await self._session.scalar(
-                    select(ApprovalRequest).where(
-                        ApprovalRequest.idempotency_key == idempotency_key
-                    )
-                )
-                if existing_action is not None:
-                    continue
-                request_id = str(uuid4())
-                self._session.add(
-                    ApprovalRequest(
-                        id=request_id,
-                        action_type=action_type,
-                        status="pending",
-                        target_type=(
-                            "opportunity"
-                            if action_type == "opportunity.create"
-                            else "follow_up"
-                        ),
-                        conversation_id=conversation_id,
-                        idempotency_key=idempotency_key,
-                        payload=payload,
-                        payload_hash=payload_hash,
-                    )
-                )
-                self._session.add(
-                    AuditEvent(
-                        id=str(uuid4()),
-                        actor_type="system",
-                        action="agent.action_proposed",
-                        entity_type="lead",
-                        entity_id=existing_lead.id,
-                        approval_request_id=request_id,
-                        after_state={"status": "pending", "action_type": action_type},
-                        metadata_json={"source_update_id": update_id},
-                    )
-                )
+        # The public customer assistant is a conversational bot, not a CRM
+        # workflow. It stores qualification context but never creates approval
+        # requests or CRM records as a side effect of a customer message.
 
         await self.mark_update_processed(update_id, commit=False)
         await self._session.commit()

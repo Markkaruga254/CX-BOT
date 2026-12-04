@@ -14,6 +14,7 @@ from app.config import Settings
 from app.db.database import Database
 from app.db.models import (
     ApprovalRequest,
+    OutboundMessage,
     ReplyDraft,
     TelegramUpdatePayload,
     TelegramUpdateProcessing,
@@ -45,10 +46,11 @@ class FakeTelegram:
 
     async def send_message(self, chat_id, text):
         self.sent_messages.append((chat_id, text))
+        return {"message_id": 1000 + len(self.sent_messages)}
 
 
 @pytest.mark.asyncio
-async def test_render_worker_processes_telegram_update_and_creates_approval_gated_draft(
+async def test_render_worker_processes_telegram_update_and_sends_autonomous_reply(
     monkeypatch, tmp_path
 ):
     import app.api.telegram as telegram_module
@@ -118,7 +120,13 @@ async def test_render_worker_processes_telegram_update_and_creates_approval_gate
             for _ in range(100):
                 async with database.sessions() as session:
                     state = await session.get(TelegramUpdateProcessing, "987654")
-                    if state is not None and state.status == "processed":
+                    outbox = await session.scalar(select(OutboundMessage))
+                    if (
+                        state is not None
+                        and state.status == "processed"
+                        and outbox is not None
+                        and outbox.status == "sent"
+                    ):
                         return
                 await asyncio.sleep(0.01)
             raise AssertionError("Telegram update was not marked processed")
@@ -129,11 +137,13 @@ async def test_render_worker_processes_telegram_update_and_creates_approval_gate
             approvals = list((await session.scalars(select(ApprovalRequest))).all())
 
         assert len(drafts) == 1
-        assert drafts[0].status == "pending"
-        assert len(approvals) == 1
-        assert approvals[0].action_type == "reply.send"
-        assert approvals[0].status == "pending"
-        assert telegram.sent_messages == []
+        assert drafts[0].status == "sent"
+        assert approvals == []
+        async with database.sessions() as session:
+            outbox = await session.scalar(select(OutboundMessage))
+            assert outbox.status == "sent"
+            assert outbox.approval_request_id is None
+        assert len(telegram.sent_messages) == 1
     finally:
         if worker is not None:
             worker.cancel()
