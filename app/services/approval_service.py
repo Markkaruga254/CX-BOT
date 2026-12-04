@@ -93,7 +93,9 @@ class ApprovalService:
                 ).limit(1)
             )
             if not staff.auth_user_id or active_session is None:
-                raise StaffAuthorizationError("A valid email-authenticated staff session is required")
+                raise StaffAuthorizationError(
+                    "A valid email-authenticated staff session is required"
+                )
 
         request = await self._session.scalar(
             select(ApprovalRequest)
