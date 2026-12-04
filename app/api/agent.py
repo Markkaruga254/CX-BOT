@@ -1,3 +1,5 @@
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.agent.schemas import QualificationRequest, QualificationResponse
@@ -10,7 +12,7 @@ router = APIRouter(prefix="/agent", tags=["agent"])
 @router.post("/qualify", response_model=QualificationResponse, status_code=status.HTTP_200_OK)
 async def qualify_customer(
     request: QualificationRequest,
-    agent: QualificationAgent = Depends(get_qualification_agent),
+    agent: Annotated[QualificationAgent, Depends(get_qualification_agent)],
 ) -> QualificationResponse:
     try:
         return await agent.handle(request)
