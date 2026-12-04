@@ -31,10 +31,13 @@ async def lifespan(application: FastAPI):
         application.state.database = database
 
         if settings.telegram_agent_enabled:
-            if settings.app_env.lower() in {"production", "prod"}:
+            if (
+                settings.app_env.lower() in {"production", "prod"}
+                and not settings.telegram_production_rollout_approved
+            ):
                 raise RuntimeError(
-                    "Telegram agent activation in production requires a separate "
-                    "production rollout approval"
+                    "Telegram agent activation in production requires "
+                    "TELEGRAM_PRODUCTION_ROLLOUT_APPROVED=true"
                 )
 
             required = {
