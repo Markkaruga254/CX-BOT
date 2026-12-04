@@ -40,7 +40,11 @@ async def lifespan(application: FastAPI):
                 "DATABASE_URL": database,
                 "TELEGRAM_BOT_TOKEN": settings.telegram_bot_token,
                 "TELEGRAM_WEBHOOK_SECRET": settings.telegram_webhook_secret,
-                "TELEGRAM_ALLOWED_USER_ID": settings.telegram_allowed_user_id,
+                "TELEGRAM_ALLOWED_USER_ID": (
+                    settings.telegram_allowed_user_id
+                    if settings.telegram_customer_access_mode == "allowlist"
+                    else True
+                ),
                 "GOOGLE_CLOUD_PROJECT": settings.google_cloud_project,
                 "VERTEX_AI_MODEL": settings.vertex_ai_model,
                 "CLOUD_TASKS_LOCATION": settings.cloud_tasks_location,
@@ -71,6 +75,7 @@ async def lifespan(application: FastAPI):
                 agent=agent,
                 telegram=TelegramClient(settings.telegram_bot_token.get_secret_value()),
                 allowed_user_id=settings.telegram_allowed_user_id,
+                customer_access_mode=settings.telegram_customer_access_mode,
             )
 
         yield
