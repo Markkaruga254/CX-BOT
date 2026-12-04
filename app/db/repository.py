@@ -14,6 +14,7 @@ from app.db.models import (
     Conversation,
     Lead,
     Message,
+    OutboundMessage,
     ReplyDraft,
     TelegramUpdatePayload,
     TelegramUpdateProcessing,
@@ -295,6 +296,15 @@ class ConversationRepository:
             for request in old_requests:
                 request.status = "stale"
                 request.updated_at = now
+                outbox = await self._session.scalar(
+                    select(OutboundMessage).where(
+                        OutboundMessage.reply_draft_id == old_draft.id,
+                        OutboundMessage.status == "pending",
+                    )
+                )
+                if outbox is not None:
+                    outbox.status = "cancelled"
+                    outbox.updated_at = now
 
         draft = await self._session.scalar(
             select(ReplyDraft).where(ReplyDraft.source_update_id == update_id)
