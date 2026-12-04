@@ -125,6 +125,7 @@ class ConversationRepository:
             )
         )
         conversation = result.scalar_one()
+        conversation.updated_at = datetime.now(UTC)
         if message.from_user is not None:
             conversation.external_user_id = str(message.from_user.id)
             conversation.username = message.from_user.username
@@ -273,12 +274,14 @@ class ConversationRepository:
 
         now = datetime.now(UTC)
         conversation.qualification_state = qualification_state
+        conversation.updated_at = now
 
-        # A new customer turn makes older unreviewed reply drafts unsafe to send.
+        # A new customer turn makes every earlier unreviewed or approved-but-
+        # undispatched reply unsafe to send.
         pending_drafts = await self._session.scalars(
             select(ReplyDraft).where(
                 ReplyDraft.conversation_id == conversation_id,
-                ReplyDraft.status == "pending",
+                ReplyDraft.status.in_(["pending", "approved"]),
             )
         )
         for old_draft in pending_drafts:
@@ -286,7 +289,7 @@ class ConversationRepository:
             old_requests = await self._session.scalars(
                 select(ApprovalRequest).where(
                     ApprovalRequest.reply_draft_id == old_draft.id,
-                    ApprovalRequest.status == "pending",
+                    ApprovalRequest.status.in_(["pending", "approved"]),
                 )
             )
             for request in old_requests:
@@ -303,6 +306,7 @@ class ConversationRepository:
                 source_update_id=update_id,
                 body=reply,
                 status="pending",
+                conversation_updated_at=now,
             )
             self._session.add(draft)
             await self._session.flush()
@@ -311,6 +315,7 @@ class ConversationRepository:
                 "conversation_id": conversation_id,
                 "source_update_id": update_id,
                 "body": reply,
+                "conversation_updated_at": now.isoformat(),
             }
             self._session.add(
                 ApprovalRequest(
@@ -371,6 +376,7 @@ class ConversationRepository:
         lead_payload.update(
             {
                 "conversation_id": conversation_id,
+                "conversation_updated_at": now.isoformat(),
                 "source_channel": conversation.channel,
                 "status": "qualified",
             }
