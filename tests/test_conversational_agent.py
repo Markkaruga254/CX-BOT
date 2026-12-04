@@ -1,6 +1,5 @@
 import pytest
 
-from app.agent.crm import MockCRM
 from app.agent.schemas import AgentTurn, QualificationExtraction, QualificationRequest
 from app.agent.service import LeadQualificationAgent
 
@@ -38,7 +37,7 @@ class FakeConversationalProvider:
                 ),
             )
         return AgentTurn(
-            reply="Thanks, I have those details. I'll pass your enquiry to the team.",
+            reply="Thanks, I have those details. Your enquiry is ready for team review.",
             extraction=QualificationExtraction(
                 contact_name="Amina",
                 timeline="this month",
@@ -50,7 +49,7 @@ class FakeConversationalProvider:
 @pytest.mark.asyncio
 async def test_start_is_a_real_welcome_and_does_not_call_model():
     provider = FakeConversationalProvider()
-    agent = LeadQualificationAgent(provider, MockCRM())
+    agent = LeadQualificationAgent(provider)
 
     result = await agent.handle(
         QualificationRequest(conversation_id="conversation-1", message="/start")
@@ -65,7 +64,7 @@ async def test_start_is_a_real_welcome_and_does_not_call_model():
 @pytest.mark.asyncio
 async def test_different_questions_get_contextual_responses():
     provider = FakeConversationalProvider()
-    agent = LeadQualificationAgent(provider, MockCRM())
+    agent = LeadQualificationAgent(provider)
 
     services = await agent.handle(
         QualificationRequest(
@@ -87,10 +86,9 @@ async def test_different_questions_get_contextual_responses():
 
 
 @pytest.mark.asyncio
-async def test_multi_turn_qualification_preserves_facts_and_creates_one_lead():
+async def test_multi_turn_qualification_preserves_facts_without_external_crm_write():
     provider = FakeConversationalProvider()
-    crm = MockCRM()
-    agent = LeadQualificationAgent(provider, crm)
+    agent = LeadQualificationAgent(provider)
 
     first = await agent.handle(
         QualificationRequest(
@@ -110,5 +108,4 @@ async def test_multi_turn_qualification_preserves_facts_and_creates_one_lead():
     assert second.qualification.contact_name == "Amina"
     assert second.qualification.timeline == "this month"
     assert second.qualification.status == "qualified"
-    assert second.lead_id is not None
-    assert len(crm.leads) == 1
+    assert second.lead_id is None

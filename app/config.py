@@ -35,16 +35,7 @@ class Settings(BaseSettings):
     telegram_task_target_url: str | None = None
     telegram_task_service_account_email: str | None = None
     telegram_task_oidc_audience: str | None = None
-    erpnext_base_url: str | None = None
-    erpnext_company: str = "Play Book Media"
-    erpnext_api_key: SecretStr | None = None
-    erpnext_api_secret: SecretStr | None = None
     database_url: SecretStr | None = None
-
-    @field_validator("erpnext_base_url")
-    @classmethod
-    def normalize_erpnext_url(cls, value: str | None) -> str | None:
-        return value.rstrip("/") if value else value
 
     @field_validator("telegram_task_target_url", "telegram_task_oidc_audience")
     @classmethod

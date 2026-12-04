@@ -1,6 +1,5 @@
 import pytest
 
-from app.agent.crm import MockCRM
 from app.agent.schemas import QualificationExtraction, QualificationRequest
 from app.agent.service import LeadQualificationAgent
 
@@ -18,8 +17,7 @@ async def test_agent_asks_for_first_missing_field() -> None:
     agent = LeadQualificationAgent(
         provider=FakeProvider(
             QualificationExtraction(service_interest="social media marketing", intent="buying")
-        ),
-        crm=MockCRM(),
+        )
     )
     result = await agent.handle(
         QualificationRequest(conversation_id="conv-1", message="I need social media marketing")
@@ -30,8 +28,7 @@ async def test_agent_asks_for_first_missing_field() -> None:
 
 
 @pytest.mark.asyncio
-async def test_qualified_lead_is_created_idempotently() -> None:
-    crm = MockCRM()
+async def test_qualified_enquiry_is_returned_without_external_crm_write() -> None:
     agent = LeadQualificationAgent(
         provider=FakeProvider(
             QualificationExtraction(
@@ -41,15 +38,14 @@ async def test_qualified_lead_is_created_idempotently() -> None:
                 intent="buying",
                 confidence=0.95,
             )
-        ),
-        crm=crm,
+        )
     )
-    request = QualificationRequest(conversation_id="conv-2", message="I need SEO this month")
-    first = await agent.handle(request)
-    second = await agent.handle(request)
-    assert first.qualification.status == "qualified"
-    assert first.lead_id == second.lead_id == "mock-lead-1"
-    assert len(crm.leads) == 1
+    result = await agent.handle(
+        QualificationRequest(conversation_id="conv-2", message="I need SEO this month")
+    )
+    assert result.qualification.status == "qualified"
+    assert result.qualification.contact_name == "Amina"
+    assert result.lead_id is None
 
 
 @pytest.mark.asyncio
@@ -58,8 +54,7 @@ async def test_partial_followup_does_not_erase_existing_facts() -> None:
         contact_name="Amina", service_interest="SEO", timeline="this month", intent="buying"
     )
     agent = LeadQualificationAgent(
-        provider=FakeProvider(QualificationExtraction(budget_range="KES 20,000-30,000")),
-        crm=MockCRM(),
+        provider=FakeProvider(QualificationExtraction(budget_range="KES 20,000-30,000"))
     )
     result = await agent.handle(
         QualificationRequest(

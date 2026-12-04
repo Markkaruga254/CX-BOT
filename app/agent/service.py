@@ -1,4 +1,3 @@
-from app.agent.crm import CRMPort
 from app.agent.provider import QualificationProvider
 from app.agent.schemas import (
     AgentTurn,
@@ -9,18 +8,14 @@ from app.agent.schemas import (
 
 
 class LeadQualificationAgent:
-    def __init__(self, provider: QualificationProvider, crm: CRMPort) -> None:
+    """Conversational qualification only; persistence belongs to the application database."""
+
+    def __init__(self, provider: QualificationProvider) -> None:
         self._provider = provider
-        self._crm = crm
 
     async def handle(self, request: QualificationRequest) -> QualificationResponse:
         command = request.message.strip().split(maxsplit=1)[0].lower()
         if command in {"/start", "/help"}:
-            reply = (
-                "Hello! I'm the agency's customer assistant. I can help you understand "
-                "our services, discuss what you're looking to achieve, and connect you "
-                "with the right team member. What would you like help with?"
-            )
             state = QualificationState.model_validate(
                 request.previous_state.model_dump(exclude_none=True)
                 if request.previous_state
@@ -28,7 +23,11 @@ class LeadQualificationAgent:
             )
             return QualificationResponse(
                 conversation_id=request.conversation_id,
-                reply=reply,
+                reply=(
+                    "Hello! I'm the agency's customer assistant. I can help you understand "
+                    "our services, discuss what you're looking to achieve, and connect you "
+                    "with the right team member. What would you like help with?"
+                ),
                 qualification=state,
             )
 
@@ -70,26 +69,15 @@ class LeadQualificationAgent:
                 else "Thanks for sharing that. How can our team help?"
             )
 
-        lead_id = None
-        if state.status == "qualified":
-            lead_id = await self._crm.create_lead(
-                conversation_id=request.conversation_id,
-                qualification=state,
+        if state.status == "qualified" and respond is None:
+            reply = (
+                "Thanks — I have enough information to prepare your enquiry for our team. "
+                "A team member can review it and follow up."
             )
-            if respond is not None:
-                reply = (
-                    f"{reply.rstrip()}\n\nI've recorded your enquiry for our team. "
-                    "A team member can now follow up with you."
-                )
-            else:
-                reply = (
-                    "Thanks — I have enough information to pass your request to our team. "
-                    "A team member will follow up with you."
-                )
 
         return QualificationResponse(
             conversation_id=request.conversation_id,
             reply=reply,
             qualification=state,
-            lead_id=lead_id,
+            lead_id=None,
         )

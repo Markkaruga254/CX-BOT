@@ -2,7 +2,6 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from app.agent.crm import MockCRM
 from app.agent.schemas import QualificationExtraction
 from app.agent.service import LeadQualificationAgent
 from app.agent.telegram_processor import TelegramConversationProcessor
@@ -61,7 +60,7 @@ async def test_processor_qualifies_persists_and_sends_reply_once():
         )
 
     client = TelegramClient("test-token", transport=httpx.MockTransport(telegram_handler))
-    agent = LeadQualificationAgent(FakeProvider(), MockCRM())
+    agent = LeadQualificationAgent(FakeProvider())
     processor = TelegramConversationProcessor(
         database=database, agent=agent, telegram=client, allowed_user_id=88
     )
@@ -126,7 +125,7 @@ async def test_processor_ignores_non_private_and_bot_messages():
     )
     processor = TelegramConversationProcessor(
         database=database,
-        agent=LeadQualificationAgent(FakeProvider(), MockCRM()),
+        agent=LeadQualificationAgent(FakeProvider()),
         telegram=client,
         allowed_user_id=88,
     )
