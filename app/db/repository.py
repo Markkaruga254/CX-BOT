@@ -284,6 +284,7 @@ class ConversationRepository:
         update_id: str,
         qualification_state: dict,
         reply: str,
+        actions: list[dict] | None = None,
     ) -> str:
         """Persist qualification, a customer reply draft, and approval proposals atomically."""
         conversation = await self._session.get(Conversation, conversation_id)
@@ -446,6 +447,86 @@ class ConversationRepository:
                         approval_request_id=request_id,
                         after_state={"status": "pending", "payload_hash": lead_hash},
                         metadata_json={"conversation_id": conversation_id},
+                    )
+                )
+
+        # The model may suggest only bounded CRM actions. They become immutable
+        # approval requests; the model never executes a CRM write.
+        if existing_lead is not None:
+            for action in actions or []:
+                action_type = action.get("action_type")
+                if action_type == "opportunity.create":
+                    title = action.get("title")
+                    if not title:
+                        continue
+                    payload = {
+                        "lead_id": existing_lead.id,
+                        "title": title,
+                        "service_name": (
+                            action.get("service_name")
+                            or qualification_state.get("service_interest")
+                        ),
+                        "amount": action.get("amount"),
+                        "currency": action.get("currency") or "KES",
+                        "stage": "discovery",
+                        "conversation_id": conversation_id,
+                        "conversation_updated_at": now.isoformat(),
+                    }
+                elif action_type == "follow_up.create":
+                    due_at_value = action.get("due_at")
+                    description = action.get("description")
+                    if not due_at_value or not description:
+                        continue
+                    due_at = datetime.fromisoformat(due_at_value)
+                    if due_at.tzinfo is None or due_at <= now:
+                        continue
+                    payload = {
+                        "lead_id": existing_lead.id,
+                        "description": description,
+                        "due_at": due_at.isoformat(),
+                        "assigned_to_staff_id": None,
+                        "conversation_id": conversation_id,
+                        "conversation_updated_at": now.isoformat(),
+                    }
+                else:
+                    continue
+
+                payload_hash = self._payload_hash(payload)
+                idempotency_key = f"{action_type}:{update_id}:{payload_hash}"
+                existing_action = await self._session.scalar(
+                    select(ApprovalRequest).where(
+                        ApprovalRequest.idempotency_key == idempotency_key
+                    )
+                )
+                if existing_action is not None:
+                    continue
+                request_id = str(uuid4())
+                self._session.add(
+                    ApprovalRequest(
+                        id=request_id,
+                        action_type=action_type,
+                        status="pending",
+                        target_type=(
+                            "opportunity"
+                            if action_type == "opportunity.create"
+                            else "follow_up"
+                        ),
+                        conversation_id=conversation_id,
+                        idempotency_key=idempotency_key,
+                        payload=payload,
+                        payload_hash=payload_hash,
+                    )
+                )
+                self._session.add(
+                    AuditEvent(
+                        id=str(uuid4()),
+                        actor_type="system",
+                        action="agent.action_proposed",
+                        entity_type="lead",
+                        entity_id=existing_lead.id,
+                        approval_request_id=request_id,
+                        after_state={"status": "pending", "action_type": action_type},
+                        metadata_json={"source_update_id": update_id},
                     )
                 )
 
