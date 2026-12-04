@@ -171,6 +171,7 @@ async def test_reply_approval_marks_ready_but_never_sends_message(session_factor
             source_update_id="9001",
             body="Thanks for reaching out. Our team will follow up.",
             status="pending",
+            conversation_updated_at=datetime.now(UTC),
         )
         session.add(draft)
         await session.flush()
@@ -232,6 +233,7 @@ async def test_rejected_reply_requires_reason_and_records_rejection(session_fact
             source_update_id="9002",
             body="Unverified pricing promise",
             status="pending",
+            conversation_updated_at=datetime.now(UTC),
         )
         session.add(draft)
         await session.flush()
