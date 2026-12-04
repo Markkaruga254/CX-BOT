@@ -25,11 +25,7 @@ async def run_telegram_worker(
     """
     while True:
         try:
-            stale_before = datetime.now(UTC) - timedelta(
-                minutes=TelegramConversationProcessor.__dict__.get(
-                    "PROCESSING_LEASE_MINUTES", 15
-                )
-            )
+            stale_before = datetime.now(UTC) - timedelta(minutes=15)
             async with database.sessions() as session:
                 result = await session.scalars(
                     select(TelegramUpdateProcessing.update_id)
