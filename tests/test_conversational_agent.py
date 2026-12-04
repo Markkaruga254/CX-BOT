@@ -27,7 +27,10 @@ class FakeConversationalProvider:
             )
         if "generate more leads" in message.lower():
             return AgentTurn(
-                reply="Understood. Which marketing service are you considering, and when would you like to begin?",
+                reply=(
+                    "Understood. Which marketing service are you considering, "
+                    "and when would you like to begin?"
+                ),
                 extraction=QualificationExtraction(
                     service_interest="lead generation",
                     intent="buying",
