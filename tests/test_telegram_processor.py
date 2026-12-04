@@ -301,11 +301,13 @@ async def test_new_customer_turn_marks_previous_reply_draft_stale():
         repository = ConversationRepository(session)
         await repository.record_telegram_update(first)
         await repository.record_telegram_update(second)
+    message_ids = iter([1001, 1002])
     client = TelegramClient(
         "test-token",
         transport=httpx.MockTransport(
             lambda request: httpx.Response(
-                200, json={"ok": True, "result": {"message_id": 1}}
+                200,
+                json={"ok": True, "result": {"message_id": next(message_ids)}},
             )
         ),
     )
