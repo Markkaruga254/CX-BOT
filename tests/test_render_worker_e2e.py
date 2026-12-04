@@ -12,7 +12,12 @@ from app.agent.telegram_processor import TelegramConversationProcessor
 from app.api.telegram import router as telegram_router
 from app.config import Settings
 from app.db.database import Database
-from app.db.models import ApprovalRequest, ReplyDraft, TelegramUpdateProcessing
+from app.db.models import (
+    ApprovalRequest,
+    ReplyDraft,
+    TelegramUpdatePayload,
+    TelegramUpdateProcessing,
+)
 from app.services.telegram_worker import run_telegram_worker
 
 
@@ -44,7 +49,7 @@ class FakeTelegram:
 
 @pytest.mark.asyncio
 async def test_render_worker_processes_telegram_update_and_creates_approval_gated_draft(
-    monkeypatch,
+    monkeypatch, tmp_path
 ):
     import app.api.telegram as telegram_module
 
@@ -58,7 +63,7 @@ async def test_render_worker_processes_telegram_update_and_creates_approval_gate
             telegram_customer_access_mode="public",
         ),
     )
-    database = Database("sqlite+aiosqlite:///:memory:")
+    database = Database(f"sqlite+aiosqlite:///{tmp_path / 'cxbot.db'}")
     await database.initialize()
     provider = FakeProvider()
     telegram = FakeTelegram()
@@ -72,13 +77,7 @@ async def test_render_worker_processes_telegram_update_and_creates_approval_gate
     app = FastAPI()
     app.include_router(telegram_router, prefix="/api/v1")
     app.state.database = database
-    worker = asyncio.create_task(
-        run_telegram_worker(
-            database=database,
-            processor=processor,
-            poll_interval=0.01,
-        )
-    )
+    worker = None
     payload = {
         "update_id": 987654,
         "message": {
@@ -102,6 +101,17 @@ async def test_render_worker_processes_telegram_update_and_creates_approval_gate
 
         assert response.status_code == 202
         assert response.json()["status"] == "queued"
+        async with database.sessions() as session:
+            stored_payload = await session.get(TelegramUpdatePayload, "987654")
+            assert stored_payload is not None
+
+        worker = asyncio.create_task(
+            run_telegram_worker(
+                database=database,
+                processor=processor,
+                poll_interval=0.01,
+            )
+        )
         await asyncio.wait_for(provider.called.wait(), timeout=2)
 
         async def wait_until_processed():
@@ -125,6 +135,7 @@ async def test_render_worker_processes_telegram_update_and_creates_approval_gate
         assert approvals[0].status == "pending"
         assert telegram.sent_messages == []
     finally:
-        worker.cancel()
-        await asyncio.gather(worker, return_exceptions=True)
+        if worker is not None:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
         await database.close()
