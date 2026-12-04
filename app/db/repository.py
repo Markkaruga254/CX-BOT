@@ -91,8 +91,11 @@ class ConversationRepository:
         if message.from_user is not None:
             staff = await self.get_active_staff(message.from_user.id)
             normalized_text = (message.text or "").strip().lower()
+            staff_commands = {"/dashboard", "/customers", "/customer-inbox", "/conversation", "/assign-conversation", "/inbox", "/approve", "/reject", "/leads", "/lead", "/pipeline", "/followups", "/knowledge", "/propose-knowledge", "/verify-knowledge", "/archive-knowledge", "/propose-followup", "/propose-opportunity", "/assign-lead"}
+            command_name = normalized_text.split(maxsplit=1)[0].split("@", maxsplit=1)[0]
             is_staff_portal_request = (
                 normalized_text.startswith("/staff")
+                or command_name in staff_commands
                 or normalized_text in {"/admin", "/portal"}
                 or "admin portal" in normalized_text
                 or "staff portal" in normalized_text
