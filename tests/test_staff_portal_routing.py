@@ -2,7 +2,6 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from app.agent.provider import GeminiQualificationProvider
 from app.agent.service import LeadQualificationAgent
 from app.agent.telegram_processor import TelegramConversationProcessor
 from app.db.database import Database
