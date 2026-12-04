@@ -1,3 +1,5 @@
+from sqlalchemy import select
+
 from app.agent.schemas import (
     ConversationMessage,
     QualificationExtraction,
@@ -7,7 +9,6 @@ from app.agent.service import LeadQualificationAgent
 from app.db.database import Database
 from app.db.models import OutboundMessage
 from app.db.repository import ConversationRepository
-from sqlalchemy import select
 from app.integrations.telegram import TelegramClient, TelegramUpdate
 from app.services.outbound_dispatcher import OutboundMessageDispatcher
 from app.services.staff_telegram_handler import StaffTelegramHandler
@@ -18,7 +19,7 @@ class UpdateAlreadyProcessing(RuntimeError):
 
 
 class TelegramConversationProcessor:
-    """Processes one persisted private-chat update and saves a staff-reviewable reply draft."""
+    """Processes a customer update and autonomously delivers the generated reply."""
 
     def __init__(
         self,
