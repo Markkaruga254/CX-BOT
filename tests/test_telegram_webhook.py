@@ -135,4 +135,4 @@ async def test_public_customer_mode_accepts_non_allowlisted_webhook(monkeypatch)
             assert conversation is not None
     finally:
         app.state.database = None
-            await database.close()
+        await database.close()
