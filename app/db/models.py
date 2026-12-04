@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from decimal import Decimal
 
 from sqlalchemy import (
     JSON,
@@ -136,7 +137,7 @@ class AgencyService(Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     target_customer: Mapped[str | None] = mapped_column(Text)
-    public_price: Mapped[float | None] = mapped_column(Numeric(12, 2))
+    public_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     currency: Mapped[str] = mapped_column(String(3), default="KES", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
@@ -232,7 +233,7 @@ class Opportunity(Base):
     )
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     service_name: Mapped[str | None] = mapped_column(String(255))
-    amount: Mapped[float | None] = mapped_column(Numeric(12, 2))
+    amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     currency: Mapped[str] = mapped_column(String(3), default="KES", nullable=False)
     stage: Mapped[str] = mapped_column(String(24), default="discovery", nullable=False)
     expected_close_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
