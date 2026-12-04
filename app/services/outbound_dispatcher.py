@@ -96,6 +96,7 @@ class OutboundMessageDispatcher:
                 return outbox.status
             if (
                 conversation is None
+                or draft is None
                 or draft.status not in {"queued", "approved"}
                 or (
                     approval is not None
