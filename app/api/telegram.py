@@ -49,24 +49,30 @@ async def receive_telegram_update(
         and bool(message.text and message.text.strip())
     )
 
-    # Staging agent traffic is restricted before persistence or task creation.
-    if (
-        settings.telegram_agent_enabled
-        and eligible
-        and message.from_user.id != settings.telegram_allowed_user_id
-    ):
-        return {
-            "status": "ignored",
-            "update_id": update.update_id,
-            "has_message": True,
-        }
-
     database = getattr(request.app.state, "database", None)
     if database is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Conversation storage is not configured",
         )
+
+    # Staging customer traffic is restricted, but provisioned active staff
+    # must also be able to reach their Telegram inbox and approval commands.
+    if (
+        settings.telegram_agent_enabled
+        and eligible
+        and message.from_user.id != settings.telegram_allowed_user_id
+    ):
+        async with database.sessions() as session:
+            staff = await ConversationRepository(session).get_active_staff(
+                message.from_user.id
+            )
+        if staff is None:
+            return {
+                "status": "ignored",
+                "update_id": update.update_id,
+                "has_message": True,
+            }
 
     try:
         async with database.sessions() as session:
