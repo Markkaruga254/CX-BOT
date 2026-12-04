@@ -1,3 +1,4 @@
+# ruff: noqa: I001
 from sqlalchemy import select
 
 from app.agent.schemas import (
