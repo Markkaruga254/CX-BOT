@@ -118,6 +118,12 @@ class StaffMember(Base):
 
 class Campaign(Base):
     __tablename__ = "campaigns"
+    __table_args__ = (
+        CheckConstraint(
+            "ends_at IS NULL OR starts_at IS NULL OR ends_at >= starts_at",
+            name="ck_campaign_date_range",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -132,6 +138,12 @@ class Campaign(Base):
 
 class AgencyService(Base):
     __tablename__ = "agency_services"
+    __table_args__ = (
+        CheckConstraint(
+            "public_price IS NULL OR public_price >= 0",
+            name="ck_agency_service_public_price",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
@@ -185,6 +197,10 @@ class Lead(Base):
             "intent IN ('buying', 'researching', 'support', 'other')",
             name="ck_lead_intent",
         ),
+        CheckConstraint(
+            "qualification_confidence >= 0 AND qualification_confidence <= 1",
+            name="ck_lead_confidence",
+        ),
         Index("ix_leads_status_created_at", "status", "created_at"),
     )
 
@@ -223,6 +239,10 @@ class Opportunity(Base):
         CheckConstraint(
             "stage IN ('discovery', 'proposal', 'negotiation', 'won', 'lost')",
             name="ck_opportunity_stage",
+        ),
+        CheckConstraint(
+            "amount IS NULL OR amount >= 0",
+            name="ck_opportunity_amount",
         ),
         Index("ix_opportunities_stage_created_at", "stage", "created_at"),
     )
