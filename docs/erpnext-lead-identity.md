@@ -13,17 +13,22 @@ On the ERPNext site, open **Customize Form**, select **Lead**, and add:
 | Label | CX-BOT Conversation ID |
 | Field Type | Data |
 | Fieldname | `custom_cxbot_conversation_id` |
-| Insert After | `mobile_no` |
+| Insert After | `status` |
 | Unique | Enabled |
 | Read Only | Enabled |
 | Mandatory | Disabled |
 | No Copy | Enabled |
 | In List View | Disabled |
 
-Save the form and reload the Lead DocType. The field must be available to the
-integration API user when creating and reading Lead documents. The unique
-constraint must be enforced by ERPNext itself; application-side pre-checks alone
-do not protect against concurrent requests.
+The field is now present in the live ERPNext Lead DocType with the configuration
+above. Its unique constraint is enforced by ERPNext itself; application-side
+pre-checks alone do not protect against concurrent requests.
+
+The connected CX-BOT integration account has successfully queried the Lead
+DocType while requesting this field. API write access has not yet been verified.
+Because the field is marked read-only, do not assume that create-time API
+population works until the administrator confirms it or a safe, non-customer
+test method is agreed.
 
 For deployments managed as code, create the equivalent `Custom Field` record
 for DocType `Lead` with `fieldtype=Data`, `fieldname=custom_cxbot_conversation_id`,
@@ -43,8 +48,7 @@ site's normal migration/deployment process.
 
 ## Deployment verification
 
-Before enabling CRM writes, an ERPNext administrator must verify that the field
-exists, is marked unique, and is readable/writable by the dedicated CX-BOT
-integration account. A read-only metadata check should confirm the field's
-fieldname and unique setting. Do not enable the Telegram agent or perform live
-Lead writes as part of this setup verification.
+Before enabling CRM writes, verify that the dedicated CX-BOT integration
+account can populate this field during Lead creation as well as read it back.
+Do not use a real customer Lead as a permission test. Keep the Telegram agent
+disabled and live CRM writes gated until this verification is complete.
