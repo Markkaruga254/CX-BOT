@@ -11,8 +11,8 @@ from app.api.health import router as health_router
 from app.api.telegram import router as telegram_router
 from app.config import get_settings
 from app.db.database import Database
-from app.integrations.telegram import TelegramClient
 from app.integrations.supabase_auth import SupabaseAuthClient
+from app.integrations.telegram import TelegramClient
 from app.services.staff_authentication import StaffAuthenticationService
 from app.services.telegram_worker import run_telegram_worker
 
