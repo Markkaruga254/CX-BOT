@@ -1,4 +1,8 @@
-from app.agent.schemas import QualificationExtraction, QualificationRequest
+from app.agent.schemas import (
+    ConversationMessage,
+    QualificationExtraction,
+    QualificationRequest,
+)
 from app.agent.service import LeadQualificationAgent
 from app.db.database import Database
 from app.db.repository import ConversationRepository
@@ -36,7 +40,6 @@ class TelegramConversationProcessor:
         return await self._process(TelegramUpdate.model_validate(payload))
 
     async def process(self, update: TelegramUpdate) -> str | None:
-        """Retained as a direct entry point for focused unit tests."""
         return await self._process(update)
 
     async def _process(self, update: TelegramUpdate) -> str | None:
@@ -72,6 +75,17 @@ class TelegramConversationProcessor:
                     else None
                 )
                 conversation_id = conversation.id
+                prior_messages = await repository.get_recent_messages(
+                    conversation_id,
+                    exclude_external_message_id=str(message.message_id),
+                )
+                history = [
+                    ConversationMessage(
+                        role="customer" if item.direction == "inbound" else "assistant",
+                        text=item.text or "",
+                    )
+                    for item in prior_messages
+                ]
             except Exception as exc:
                 await repository.mark_update_failed(
                     update_id, f"{type(exc).__name__}: {exc}"
@@ -84,6 +98,7 @@ class TelegramConversationProcessor:
                     conversation_id=conversation_id,
                     message=message.text.strip(),
                     previous_state=previous,
+                    history=history,
                 )
             )
             sent = await self._telegram.send_message(message.chat.id, result.reply)
