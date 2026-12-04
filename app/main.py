@@ -93,7 +93,7 @@ async def lifespan(application: FastAPI):
 
 
 settings = get_settings()
-app = FastAPI(title=settings.app_name, version="0.7.0", lifespan=lifespan)
+app = FastAPI(title=settings.app_name, version="0.8.0", lifespan=lifespan)
 app.include_router(health_router)
 app.include_router(agent_router, prefix=settings.api_prefix)
 app.include_router(telegram_router, prefix=settings.api_prefix)
