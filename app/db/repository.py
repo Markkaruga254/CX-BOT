@@ -16,6 +16,7 @@ from app.db.models import (
     OutboundMessage,
     ReplyDraft,
     StaffMember,
+    StaffSession,
     TelegramUpdatePayload,
     TelegramUpdateProcessing,
     TelegramUpdateReceipt,
@@ -88,7 +89,8 @@ class ConversationRepository:
 
         if message.from_user is not None:
             staff = await self.get_active_staff(message.from_user.id)
-            if staff is not None:
+            if staff is not None or (message.text or "").strip().startswith("/staff"):
+
                 # Staff commands are handled separately and must never create a
                 # customer conversation or enter the qualification history.
                 await self._session.commit()
@@ -161,12 +163,28 @@ class ConversationRepository:
         return True
 
     async def get_active_staff(self, telegram_user_id: int) -> StaffMember | None:
-        return await self._session.scalar(
+        staff = await self._session.scalar(
             select(StaffMember).where(
                 StaffMember.telegram_user_id == telegram_user_id,
                 StaffMember.is_active.is_(True),
             )
         )
+        if staff is None:
+            return None
+        # Legacy provisioned accounts without an email remain supported during
+        # rollout. Email-linked accounts must hold a live, revocable session.
+        if staff.email is not None:
+            now = datetime.now(UTC)
+            active_session = await self._session.scalar(
+                select(StaffSession.id).where(
+                    StaffSession.staff_id == staff.id,
+                    StaffSession.revoked_at.is_(None),
+                    StaffSession.expires_at > now,
+                ).limit(1)
+            )
+            if active_session is None or not staff.auth_user_id:
+                return None
+        return staff
 
     async def is_update_processed(self, update_id: str) -> bool:
         state = await self._session.get(TelegramUpdateProcessing, update_id)
