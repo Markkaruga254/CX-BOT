@@ -19,6 +19,7 @@ from app.db.models import (
     OutboundMessage,
     ReplyDraft,
     StaffMember,
+    StaffSession,
 )
 
 
@@ -42,6 +43,14 @@ class ApprovalService:
             "follow_up.create",
             "reply.send",
         },
+        "sales_manager": {
+            "lead.create",
+            "lead.update",
+            "opportunity.create",
+            "opportunity.update",
+            "follow_up.create",
+            "reply.send",
+        },
         "sales": {
             "lead.create",
             "lead.update",
@@ -50,7 +59,10 @@ class ApprovalService:
             "follow_up.create",
             "reply.send",
         },
+        "marketing_manager": {"reply.send"},
         "marketing": {"reply.send"},
+        "support_manager": {"reply.send"},
+        "support": {"reply.send"},
     }
 
     def __init__(self, session: AsyncSession) -> None:
@@ -72,6 +84,16 @@ class ApprovalService:
         )
         if staff is None:
             raise StaffAuthorizationError("Telegram account is not provisioned as active staff")
+        if staff.email is not None:
+            active_session = await self._session.scalar(
+                select(StaffSession.id).where(
+                    StaffSession.staff_id == staff.id,
+                    StaffSession.revoked_at.is_(None),
+                    StaffSession.expires_at > datetime.now(UTC),
+                ).limit(1)
+            )
+            if not staff.auth_user_id or active_session is None:
+                raise StaffAuthorizationError("A valid email-authenticated staff session is required")
 
         request = await self._session.scalar(
             select(ApprovalRequest)
