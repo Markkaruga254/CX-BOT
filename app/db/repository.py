@@ -13,6 +13,7 @@ from app.db.models import (
     AuditEvent,
     Conversation,
     Message,
+    Lead,
     OutboundMessage,
     ReplyDraft,
     StaffMember,
@@ -319,6 +320,64 @@ class ConversationRepository:
         now = datetime.now(UTC)
         conversation.qualification_state = qualification_state
         conversation.updated_at = now
+
+        # Persist a qualified buying enquiry before its customer-facing handoff
+        # reply is queued. The unique conversation constraint makes this
+        # idempotent across Telegram retries and duplicate worker execution.
+        if (
+            qualification_state.get("status") == "qualified"
+            and qualification_state.get("intent") == "buying"
+        ):
+            lead_values = {
+                "id": str(uuid4()),
+                "conversation_id": conversation_id,
+                "contact_name": qualification_state.get("contact_name"),
+                "business_name": qualification_state.get("business_name"),
+                "contact_phone": qualification_state.get("contact_phone"),
+                "contact_email": qualification_state.get("contact_email"),
+                "service_interest": qualification_state.get("service_interest"),
+                "budget_range": qualification_state.get("budget_range"),
+                "timeline": qualification_state.get("timeline"),
+                "location": qualification_state.get("location"),
+                "intent": "buying",
+                "summary": qualification_state.get("summary") or "",
+                "qualification_confidence": qualification_state.get("confidence") or 0.0,
+                "status": "new",
+                "source_channel": conversation.channel,
+            }
+            dialect = self._session.bind.dialect.name if self._session.bind else ""
+            if dialect == "postgresql":
+                lead_insert = pg_insert(Lead).values(**lead_values).on_conflict_do_nothing(
+                    index_elements=["conversation_id"]
+                )
+                inserted = (await self._session.execute(lead_insert)).rowcount == 1
+            elif dialect == "sqlite":
+                lead_insert = sqlite_insert(Lead).values(**lead_values).on_conflict_do_nothing(
+                    index_elements=["conversation_id"]
+                )
+                inserted = (await self._session.execute(lead_insert)).rowcount == 1
+            else:
+                existing_lead = await self._session.scalar(
+                    select(Lead.id).where(Lead.conversation_id == conversation_id)
+                )
+                inserted = existing_lead is None
+                if inserted:
+                    self._session.add(Lead(**lead_values))
+            if inserted:
+                self._session.add(
+                    AuditEvent(
+                        id=str(uuid4()),
+                        actor_type="system",
+                        action="lead.qualified_handoff_created",
+                        entity_type="lead",
+                        entity_id=lead_values["id"],
+                        after_state={"status": "new", "intent": "buying"},
+                        metadata_json={
+                            "conversation_id": conversation_id,
+                            "handoff": "persisted_before_customer_reply",
+                        },
+                    )
+                )
 
         # A new customer turn makes every earlier unreviewed or approved-but-
         # undispatched reply unsafe to send.
