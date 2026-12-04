@@ -4,9 +4,15 @@ from uuid import uuid4
 
 from sqlalchemy import func, select
 
-
 from app.db.database import Database
-from app.db.models import (\n    ApprovalRequest,\n    AuditEvent,\n    FollowUp,\n    Lead,\n    Opportunity,\n    ReplyDraft,\n)
+from app.db.models import (
+    ApprovalRequest,
+    AuditEvent,
+    FollowUp,
+    Lead,
+    Opportunity,
+    ReplyDraft,
+)
 from app.db.repository import ConversationRepository
 from app.integrations.telegram import TelegramUpdate
 from app.services.approval_service import (
