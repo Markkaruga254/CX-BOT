@@ -29,12 +29,14 @@ class TelegramConversationProcessor:
         telegram: TelegramClient,
         allowed_user_id: int | None,
         customer_access_mode: str = "allowlist",
+        staff_authentication=None,
     ) -> None:
         self._database = database
         self._agent = agent
         self._telegram = telegram
         self._allowed_user_id = allowed_user_id
         self._customer_access_mode = customer_access_mode
+        self._staff_authentication = staff_authentication
         self._dispatcher = OutboundMessageDispatcher(database=database, telegram=telegram)
         self._staff_handler = StaffTelegramHandler(
             database=database, dispatcher=self._dispatcher
@@ -88,6 +90,19 @@ class TelegramConversationProcessor:
             return None
 
         update_id = str(update.update_id)
+        if message.text.strip().lower().startswith("/staff"):
+            if self._staff_authentication is None:
+                response = "Staff email sign-in is not configured yet. Contact an administrator."
+            else:
+                response = await self._staff_authentication.handle_telegram_command(
+                    telegram_user_id=message.from_user.id,
+                    command_text=message.text.strip(),
+                )
+            await self._telegram.send_message(message.chat.id, response)
+            async with self._database.sessions() as session:
+                await ConversationRepository(session).mark_update_processed(update_id)
+            return response
+
         async with self._database.sessions() as session:
             repository = ConversationRepository(session)
             staff = await repository.get_active_staff(message.from_user.id)
