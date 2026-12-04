@@ -12,7 +12,6 @@ from app.db.models import (
     ApprovalRequest,
     AuditEvent,
     Conversation,
-    Lead,
     Message,
     OutboundMessage,
     ReplyDraft,
@@ -300,7 +299,7 @@ class ConversationRepository:
         pending_drafts = await self._session.scalars(
             select(ReplyDraft).where(
                 ReplyDraft.conversation_id == conversation_id,
-                ReplyDraft.status.in_(["pending", "approved"]),
+                ReplyDraft.status.in_(["pending", "approved", "queued"]),
             )
         )
         for old_draft in pending_drafts:
