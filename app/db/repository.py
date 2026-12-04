@@ -478,7 +478,10 @@ class ConversationRepository:
                     if not due_at_value or not description:
                         continue
                     due_at = datetime.fromisoformat(due_at_value)
-                    if due_at.tzinfo is None or due_at <= now:
+                    if due_at.tzinfo is None:
+                        continue
+                    due_at = due_at.astimezone(UTC)
+                    if due_at <= now:
                         continue
                     payload = {
                         "lead_id": existing_lead.id,
