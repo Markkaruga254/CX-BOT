@@ -11,6 +11,7 @@ from app.db.models import (
     Base,
     Conversation,
     Lead,
+    Message,
     OutboundMessage,
     ReplyDraft,
     StaffMember,
