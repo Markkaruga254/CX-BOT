@@ -102,7 +102,10 @@ class ConversationRepository:
 
         if message.from_user is not None:
             staff = await self.get_active_staff(message.from_user.id)
-            portal_request = is_staff_portal_request(message.text or "")
+            portal_request = (
+                update.callback_query is not None
+                or is_staff_portal_request(message.text or "")
+            )
             if staff is not None or portal_request:
                 # Staff commands are handled separately and must never create a
                 # customer conversation or enter the qualification history.
