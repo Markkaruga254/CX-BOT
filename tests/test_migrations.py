@@ -82,6 +82,7 @@ async def test_alembic_migrations_preserve_existing_telegram_rows(tmp_path, monk
             "follow_ups",
             "reply_drafts",
             "approval_requests",
+            "outbound_messages",
             "audit_events",
             "alembic_version",
         }.issubset(set(table_names))
