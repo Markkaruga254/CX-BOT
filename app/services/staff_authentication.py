@@ -6,7 +6,7 @@ from uuid import uuid4
 from sqlalchemy import select, update
 
 from app.db.database import Database
-from app.db.models import StaffLoginChallenge, StaffMember, StaffSession
+from app.db.models import AuditEvent, StaffLoginChallenge, StaffMember, StaffSession
 from app.integrations.supabase_auth import SupabaseAuthClient, SupabaseAuthError
 
 
@@ -128,6 +128,18 @@ class StaffAuthenticationService:
                     expires_at=now + self.SESSION_TTL,
                 )
             )
+            session.add(
+                AuditEvent(
+                    id=str(uuid4()),
+                    actor_type="staff",
+                    actor_staff_id=staff.id,
+                    action="staff.session_created",
+                    entity_type="staff_member",
+                    entity_id=staff.id,
+                    after_state={"session_expires_at": (now + self.SESSION_TTL).isoformat()},
+                    metadata_json={"authentication": "supabase_email_otp"},
+                )
+            )
             await session.commit()
         return (
             f"Signed in as {staff.display_name}. "
@@ -151,6 +163,18 @@ class StaffAuthenticationService:
                     StaffSession.revoked_at.is_(None),
                 )
                 .values(revoked_at=now)
+            )
+            session.add(
+                AuditEvent(
+                    id=str(uuid4()),
+                    actor_type="staff",
+                    actor_staff_id=staff.id,
+                    action="staff.sessions_revoked",
+                    entity_type="staff_member",
+                    entity_id=staff.id,
+                    after_state={"revoked_at": now.isoformat()},
+                    metadata_json={"reason": "telegram_logout"},
+                )
             )
             await session.commit()
         return "You have been signed out of the staff portal."
