@@ -5,6 +5,7 @@ from pydantic import ValidationError
 
 from app.config import get_settings
 from app.db.repository import ConversationRepository
+from app.services.staff_portal_routing import is_staff_portal_request
 from app.integrations.telegram import TelegramUpdate
 
 router = APIRouter(prefix="/webhooks", tags=["telegram"])
@@ -57,19 +58,8 @@ async def receive_telegram_update(
         )
 
     # Active staff may use the bot even while customer access is allowlisted.
-    normalized_text = (message.text or "").strip().lower() if eligible else ""
-    staff_commands = {"/dashboard", "/customers", "/customer-inbox", "/conversation", "/assign-conversation", "/inbox", "/approve", "/reject", "/leads", "/lead", "/pipeline", "/followups", "/knowledge", "/propose-knowledge", "/verify-knowledge", "/archive-knowledge", "/propose-followup", "/propose-opportunity", "/assign-lead"}
-    command_name = normalized_text.split(maxsplit=1)[0].split("@", maxsplit=1)[0]
     is_staff_auth_command = bool(
-        eligible
-        and (
-            normalized_text.startswith("/staff")
-            or command_name in staff_commands
-            or normalized_text in {"/admin", "/portal"}
-            or "admin portal" in normalized_text
-            or "staff portal" in normalized_text
-            or "staff dashboard" in normalized_text
-        )
+        eligible and is_staff_portal_request(message.text or "")
     )
     if (
         settings.telegram_agent_enabled
