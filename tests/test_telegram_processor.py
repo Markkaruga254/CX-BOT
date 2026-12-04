@@ -258,7 +258,11 @@ async def test_new_customer_turn_marks_previous_reply_draft_stale():
         await repository.record_telegram_update(second)
     client = TelegramClient(
         "test-token",
-        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"ok": True, "result": {"message_id": 1}})),
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200, json={"ok": True, "result": {"message_id": 1}}
+            )
+        ),
     )
     processor = TelegramConversationProcessor(
         database=database,
@@ -270,10 +274,16 @@ async def test_new_customer_turn_marks_previous_reply_draft_stale():
         await processor.process_update("780")
         await processor.process_update("781")
         async with database.sessions() as session:
-            drafts = (await session.scalars(select(ReplyDraft).order_by(ReplyDraft.source_update_id))).all()
+            drafts = (
+                await session.scalars(
+                    select(ReplyDraft).order_by(ReplyDraft.source_update_id)
+                )
+            ).all()
             assert [draft.status for draft in drafts] == ["stale", "pending"]
             approvals = (await session.scalars(
-                select(ApprovalRequest).where(ApprovalRequest.action_type == "reply.send").order_by(ApprovalRequest.idempotency_key)
+                select(ApprovalRequest)
+                .where(ApprovalRequest.action_type == "reply.send")
+                .order_by(ApprovalRequest.idempotency_key)
             )).all()
             assert [item.status for item in approvals] == ["stale", "pending"]
     finally:
