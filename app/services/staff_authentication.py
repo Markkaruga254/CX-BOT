@@ -78,7 +78,8 @@ class StaffAuthenticationService:
             )
             if login is None:
                 raise StaffLoginError(
-                    "No valid email sign-in request was found. Start again with /staff login <email>."
+                    "No valid email sign-in request was found. "
+                    "Start again with /staff login <email>."
                 )
             staff = await session.get(StaffMember, login.staff_id)
             if staff is None or not staff.is_active or not staff.email:
