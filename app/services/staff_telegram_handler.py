@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from uuid import uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from app.db.database import Database
 from app.db.models import (
@@ -170,7 +170,12 @@ class StaffTelegramHandler:
         conversation_query = select(Conversation.id)
         follow_up_query = select(FollowUp.id).where(FollowUp.status == "pending")
         if visible_staff_ids is not None:
-            lead_query = lead_query.where(Lead.assigned_to_staff_id.in_(visible_staff_ids))
+            lead_query = lead_query.where(
+                or_(
+                    Lead.assigned_to_staff_id.in_(visible_staff_ids),
+                    (Lead.assigned_to_staff_id.is_(None) & (Lead.intent == "buying")),
+                )
+            )
             conversation_query = conversation_query.where(
                 Conversation.assigned_to_staff_id.in_(visible_staff_ids)
             )
@@ -356,7 +361,12 @@ class StaffTelegramHandler:
         query = select(Lead).order_by(Lead.updated_at.desc()).limit(10)
         visible_staff_ids = await self._visible_staff_ids(session, staff)
         if visible_staff_ids is not None:
-            query = query.where(Lead.assigned_to_staff_id.in_(visible_staff_ids))
+            query = query.where(
+                or_(
+                    Lead.assigned_to_staff_id.in_(visible_staff_ids),
+                    (Lead.assigned_to_staff_id.is_(None) & (Lead.intent == "buying")),
+                )
+            )
         if status_filter:
             if status_filter not in allowed:
                 return "Invalid lead status. Use: " + ", ".join(sorted(allowed))
@@ -452,7 +462,13 @@ class StaffTelegramHandler:
         )
         visible_staff_ids = await self._visible_staff_ids(session, staff)
         if visible_staff_ids is not None:
-            query = query.where(Lead.assigned_to_staff_id.in_(visible_staff_ids))
+            query = query.where(
+                or_(
+                    FollowUp.assigned_to_staff_id.in_(visible_staff_ids),
+                    Lead.assigned_to_staff_id.in_(visible_staff_ids),
+                    (Lead.assigned_to_staff_id.is_(None) & (Lead.intent == "buying")),
+                )
+            )
         rows = (await session.execute(query)).all()
         if not rows:
             return "No pending follow-ups."
@@ -722,7 +738,11 @@ class StaffTelegramHandler:
             raise ValueError("Lead ID prefix is ambiguous; use more characters.")
         lead = matches[0]
         visible_staff_ids = await self._visible_staff_ids(session, staff)
-        if visible_staff_ids is not None and lead.assigned_to_staff_id not in visible_staff_ids:
+        if (
+            visible_staff_ids is not None
+            and lead.assigned_to_staff_id not in visible_staff_ids
+            and not (lead.assigned_to_staff_id is None and lead.intent == "buying")
+        ):
             raise LookupError("Lead was not found in your assigned workload.")
         return lead
 
