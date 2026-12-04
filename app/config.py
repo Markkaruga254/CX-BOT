@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     telegram_bot_token: SecretStr | None = None
     telegram_webhook_secret: SecretStr | None = None
     telegram_agent_enabled: bool = False
+    telegram_production_rollout_approved: bool = False
     telegram_allowed_user_id: int | None = None
     telegram_customer_access_mode: Literal["allowlist", "public"] = "allowlist"
     agency_timezone: str = "Africa/Nairobi"
