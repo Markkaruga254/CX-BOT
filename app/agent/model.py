@@ -7,7 +7,6 @@ from google.genai import types
 from app.agent.schemas import QualificationAssessment
 from app.config import Settings
 
-
 SYSTEM_INSTRUCTION = """
 You are the customer qualification assistant for a marketing agency.
 Understand a prospective customer's needs and help the agency respond accurately.
