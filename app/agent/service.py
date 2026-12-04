@@ -2,7 +2,6 @@ from app.agent.crm import CRMPort
 from app.agent.provider import QualificationProvider
 from app.agent.schemas import (
     AgentTurn,
-    QualificationExtraction,
     QualificationRequest,
     QualificationResponse,
     QualificationState,
@@ -33,8 +32,6 @@ class LeadQualificationAgent:
                 qualification=state,
             )
 
-        # The production provider generates a contextual answer and extracts facts in
-        # one model call. The extract-only path remains for older test doubles.
         respond = getattr(self._provider, "respond", None)
         if respond is not None:
             turn: AgentTurn = await respond(
@@ -49,7 +46,7 @@ class LeadQualificationAgent:
                 message=request.message,
                 previous_state=request.previous_state,
             )
-            reply = "Thanks for sharing that. What would you like to know next?"
+            reply = ""
 
         merged = (
             request.previous_state.model_dump(exclude_none=True)
@@ -59,16 +56,36 @@ class LeadQualificationAgent:
         merged.update(extracted.model_dump(exclude_none=True, exclude_defaults=True))
         state = QualificationState.model_validate(merged)
 
+        if respond is None:
+            questions = {
+                "service_interest": "What service are you interested in?",
+                "contact_name or contact_phone": (
+                    "What name or phone number should our team use to reach you?"
+                ),
+                "timeline": "When are you hoping to get started?",
+            }
+            reply = (
+                questions[state.missing_fields[0]]
+                if state.missing_fields
+                else "Thanks for sharing that. How can our team help?"
+            )
+
         lead_id = None
         if state.status == "qualified":
             lead_id = await self._crm.create_lead(
                 conversation_id=request.conversation_id,
                 qualification=state,
             )
-            reply = (
-                f"{reply.rstrip()}\n\nI've recorded your enquiry for our team. "
-                "A team member can now follow up with you."
-            )
+            if respond is not None:
+                reply = (
+                    f"{reply.rstrip()}\n\nI've recorded your enquiry for our team. "
+                    "A team member can now follow up with you."
+                )
+            else:
+                reply = (
+                    "Thanks — I have enough information to pass your request to our team. "
+                    "A team member will follow up with you."
+                )
 
         return QualificationResponse(
             conversation_id=request.conversation_id,
