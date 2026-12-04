@@ -90,14 +90,15 @@ class ApprovalService:
             await self._session.commit()
             raise ApprovalError("Approval payload changed; a fresh review is required")
 
+        if not approve and (not rejection_reason or not rejection_reason.strip()):
+            raise ValueError("A reason is required when rejecting an approval request")
+
         now = datetime.now(UTC)
         request.reviewed_by_staff_id = staff.id
         request.reviewed_at = now
         request.updated_at = now
 
         if not approve:
-            if not rejection_reason or not rejection_reason.strip():
-                raise ValueError("A reason is required when rejecting an approval request")
             request.status = "rejected"
             request.rejection_reason = rejection_reason.strip()[:1000]
             if request.reply_draft_id:
