@@ -315,3 +315,71 @@ async def test_modified_approval_payload_is_marked_stale(session_factory):
         await session.refresh(approval)
         assert approval.status == "stale"
         assert await session.scalar(select(Lead.id)) is None
+
+
+@pytest.mark.asyncio
+async def test_newer_inbound_message_invalidates_reply_before_worker_runs(session_factory):
+    from datetime import timedelta
+
+    async with session_factory() as session:
+        now = datetime.now(UTC)
+        old_revision = now - timedelta(minutes=1)
+        conversation = Conversation(
+            id=str(uuid4()),
+            channel="telegram",
+            external_chat_id="1006",
+            status="open",
+            qualification_state={},
+            updated_at=now,
+        )
+        staff = StaffMember(
+            id=str(uuid4()),
+            telegram_user_id=7006,
+            display_name="Marketing reviewer",
+            role="marketing",
+            is_active=True,
+        )
+        session.add_all([conversation, staff])
+        await session.flush()
+        draft = ReplyDraft(
+            id=str(uuid4()),
+            conversation_id=conversation.id,
+            source_update_id="9003",
+            body="Earlier reply",
+            status="pending",
+            conversation_updated_at=old_revision,
+        )
+        session.add(draft)
+        await session.flush()
+        payload = {
+            "draft_id": draft.id,
+            "conversation_id": conversation.id,
+            "source_update_id": "9003",
+            "body": draft.body,
+            "conversation_updated_at": old_revision.isoformat(),
+        }
+        approval = ApprovalRequest(
+            id=str(uuid4()),
+            action_type="reply.send",
+            status="pending",
+            target_type="reply_draft",
+            target_id=draft.id,
+            conversation_id=conversation.id,
+            reply_draft_id=draft.id,
+            idempotency_key="reply.send:9003",
+            payload=payload,
+            payload_hash=ApprovalService._hash_payload(payload),
+        )
+        session.add(approval)
+        await session.commit()
+
+        with pytest.raises(ApprovalError, match="Conversation changed"):
+            await ApprovalService(session).review(
+                request_id=approval.id,
+                telegram_user_id=7006,
+                approve=True,
+            )
+        await session.refresh(draft)
+        await session.refresh(approval)
+        assert draft.status == "stale"
+        assert approval.status == "stale"
