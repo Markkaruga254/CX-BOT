@@ -40,6 +40,22 @@ class TelegramConversationProcessor:
             database=database, dispatcher=self._dispatcher
         )
 
+    async def dispatch_pending_outbox(self, *, batch_size: int = 5) -> list[str]:
+        """Recover queued replies after a process restart without retrying uncertain sends."""
+        async with self._database.sessions() as session:
+            result = await session.scalars(
+                select(OutboundMessage.id)
+                .where(OutboundMessage.status == "pending")
+                .order_by(OutboundMessage.created_at.asc())
+                .limit(batch_size)
+            )
+            outbox_ids = list(result.all())
+
+        outcomes = []
+        for outbox_id in outbox_ids:
+            outcomes.append(await self._dispatcher.dispatch(outbox_id))
+        return outcomes
+
     async def _agency_context(self) -> str | None:
         from app.services.agency_context import AgencyContextService
 
