@@ -3,8 +3,8 @@
 **Updated:** 4 December 2026  
 **Repository:** https://github.com/Markkaruga254/CX-BOT  
 **Default branch:** `main`  
-**Current implementation branch:** `feat/postgres-lead-approval-foundation`  
-**Status:** PostgreSQL-first lead-management foundation in implementation; staging agent remains disabled.
+**Current implementation branch:** `feat/agentic-agency-operations`  
+**Status:** PostgreSQL foundation merged; agency operations runtime in implementation; staging agent remains disabled.
 
 This handoff supersedes the older ERPNext/CRM integration notes. CX-BOT is now being rebuilt around Supabase PostgreSQL as its application database and native lead-management system of record.
 
@@ -26,13 +26,14 @@ This handoff supersedes the older ERPNext/CRM integration notes. CX-BOT is now b
 - Google Secret Manager for runtime credentials.
 - Backend authorization and validation are authoritative; Gemini has no direct database or credential access.
 
-The existing Telegram ingestion, message persistence, contextual agent and Cloud Tasks worker remain in place. Customer replies are drafts until approved by active staff. Provisioned staff use Telegram `/inbox`, `/approve` and `/reject` commands. Approved replies are dispatched through a durable outbox; ambiguous delivery is never retried automatically. Qualified enquiries become lead proposals; no lead row is created before staff approval.
+The existing Telegram ingestion, message persistence, contextual agent and Cloud Tasks worker remain in place. Customer replies are drafts until approved by active staff. Provisioned staff use Telegram `/inbox`, `/approve` and `/reject` commands. Approved replies are dispatched through a durable outbox; ambiguous delivery is never retried automatically. Qualified enquiries become lead proposals; no lead row is created before staff approval. The operations runtime adds database-backed verified agency context, an explicit public/allowlist customer access policy, CRM lead/pipeline read commands and approval-gated follow-up proposals.
 
 ## Repository state
 
 - `main` is the production integration branch.
 - Repository cleanup is complete; only `main` remains on the default repository.
-- New implementation is isolated on `feat/postgres-lead-approval-foundation`.
+- The PostgreSQL lead-management foundation is merged into `main` (PR #19).
+- Current operations work is isolated on `feat/agentic-agency-operations`.
 - Do not deploy or change production as part of this feature branch.
 
 ## Staging resources
