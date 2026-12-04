@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     api_prefix: str = "/api/v1"
     gemini_api_key: SecretStr | None = None
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.8-flash"
     agency_profile: str = (
         "You are the customer assistant for a marketing agency. "
         "Use only active services and verified agency knowledge supplied from the database. "
