@@ -152,9 +152,17 @@ class TelegramConversationProcessor:
 
         update_id = str(update.update_id)
         normalized_text = message.text.strip().lower()
-        is_staff_auth_command = normalized_text.startswith("/staff")
-        portal_request = is_staff_portal_request(normalized_text)
-        if portal_request and not is_callback_action:
+        is_staff_auth_command = (
+            normalized_text.split(maxsplit=1)[0].split("@", maxsplit=1)[0] == "/staff"
+        )
+        is_portal_entry_request = (
+            is_staff_auth_command
+            or normalized_text in {"/admin", "/portal"}
+            or "admin portal" in normalized_text
+            or "staff portal" in normalized_text
+            or "staff dashboard" in normalized_text
+        )
+        if is_portal_entry_request and not is_callback_action:
             async with self._database.sessions() as session:
                 repository = ConversationRepository(session)
                 if not await repository.claim_update(update_id):
@@ -165,7 +173,7 @@ class TelegramConversationProcessor:
                         f"Telegram staff-auth update {update_id} is already claimed"
                     )
             try:
-                if portal_request and not is_staff_auth_command:
+                if is_portal_entry_request and not is_staff_auth_command:
                     response = (
                         "The CX-BOT staff portal uses individual work-email verification. "
                         "To sign in, send /staff login <work-email>. "
