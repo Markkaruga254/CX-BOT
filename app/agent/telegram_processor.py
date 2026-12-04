@@ -12,6 +12,7 @@ from app.db.repository import ConversationRepository
 from app.integrations.telegram import TelegramClient, TelegramUpdate
 from app.services.outbound_dispatcher import OutboundMessageDispatcher
 from app.services.staff_authentication import StaffLoginError
+from app.services.staff_portal_routing import is_staff_command, is_staff_portal_request
 from app.services.staff_telegram_handler import StaffTelegramHandler
 
 
@@ -92,14 +93,9 @@ class TelegramConversationProcessor:
 
         update_id = str(update.update_id)
         normalized_text = message.text.strip().lower()
-        is_staff_command = normalized_text.startswith("/staff")
-        is_staff_portal_request = (
-            normalized_text in {"/admin", "/portal"}
-            or "admin portal" in normalized_text
-            or "staff portal" in normalized_text
-            or "staff dashboard" in normalized_text
-        )
-        if is_staff_command or is_staff_portal_request:
+        is_staff_auth_command = normalized_text.startswith("/staff")
+        portal_request = is_staff_portal_request(normalized_text)
+        if portal_request:
             async with self._database.sessions() as session:
                 repository = ConversationRepository(session)
                 if not await repository.claim_update(update_id):
@@ -110,7 +106,7 @@ class TelegramConversationProcessor:
                         f"Telegram staff-auth update {update_id} is already claimed"
                     )
             try:
-                if is_staff_portal_request and not is_staff_command:
+                if portal_request and not is_staff_auth_command:
                     response = (
                         "The CX-BOT staff portal uses individual work-email verification. "
                         "To sign in, send /staff login <work-email>. "
@@ -149,13 +145,11 @@ class TelegramConversationProcessor:
                     )
                 raise
 
-        staff_command = normalized_text.split(maxsplit=1)[0].split("@", maxsplit=1)[0]
-        staff_commands = {"/dashboard", "/customers", "/customer-inbox", "/conversation", "/assign-conversation", "/inbox", "/approve", "/reject", "/leads", "/lead", "/pipeline", "/followups", "/knowledge", "/propose-knowledge", "/verify-knowledge", "/archive-knowledge", "/propose-followup", "/propose-opportunity", "/assign-lead"}
-        async with self._database.sessions() as session:
+                async with self._database.sessions() as session:
             repository = ConversationRepository(session)
             staff = await repository.get_active_staff(message.from_user.id)
 
-        if staff is None and staff_command in staff_commands:
+        if staff is None and is_staff_command(normalized_text):
             response = (
                 "This staff command requires an active staff session. "
                 "Sign in with /staff login <work-email>."
