@@ -11,8 +11,8 @@ from app.db.models import OutboundMessage
 from app.db.repository import ConversationRepository
 from app.integrations.telegram import TelegramClient, TelegramUpdate
 from app.services.outbound_dispatcher import OutboundMessageDispatcher
-from app.services.staff_telegram_handler import StaffTelegramHandler
 from app.services.staff_authentication import StaffLoginError
+from app.services.staff_telegram_handler import StaffTelegramHandler
 
 
 class UpdateAlreadyProcessing(RuntimeError):
