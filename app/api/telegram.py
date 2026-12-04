@@ -5,8 +5,8 @@ from pydantic import ValidationError
 
 from app.config import get_settings
 from app.db.repository import ConversationRepository
-from app.services.staff_portal_routing import is_staff_portal_request
 from app.integrations.telegram import TelegramUpdate
+from app.services.staff_portal_routing import is_staff_portal_request
 
 router = APIRouter(prefix="/webhooks", tags=["telegram"])
 
