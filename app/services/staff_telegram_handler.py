@@ -247,7 +247,10 @@ class StaffTelegramHandler:
         ]
         for item in followups:
             due = item.due_at.replace(tzinfo=UTC) if item.due_at.tzinfo is None else item.due_at
-            lines.append(f"- {due.strftime('%d %b %Y %H:%M UTC')}: {self._preview(item.description)}")
+            lines.append(
+                f"- {due.strftime('%d %b %Y %H:%M UTC')}: "
+                f"{self._preview(item.description)}"
+            )
         return "\n".join(lines)[:3800]
 
     async def _pipeline(self, session) -> str:
