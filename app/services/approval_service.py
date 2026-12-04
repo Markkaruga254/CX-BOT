@@ -87,7 +87,10 @@ class ApprovalService:
         snapshot_timestamp = request.payload.get("conversation_updated_at")
         if snapshot_timestamp and request.conversation_id:
             conversation = await self._session.get(Conversation, request.conversation_id)
-            if conversation is None or self._timestamp(conversation.updated_at) != snapshot_timestamp:
+            if (
+                conversation is None
+                or self._timestamp(conversation.updated_at) != snapshot_timestamp
+            ):
                 request.status = "stale"
                 request.updated_at = datetime.now(UTC)
                 if request.reply_draft_id:
