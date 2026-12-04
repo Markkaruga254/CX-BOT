@@ -1,3 +1,4 @@
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import httpx
@@ -97,5 +98,42 @@ async def test_unprovisioned_email_does_not_send_auth_otp():
         )
         assert "If that email belongs" in response
         assert requests == []
+    finally:
+        await database.close()
+
+
+
+@pytest.mark.asyncio
+async def test_inactive_staff_access_revokes_existing_sessions():
+    database = Database("sqlite+aiosqlite:///:memory:")
+    await database.initialize()
+    staff_id = str(uuid4())
+    async with database.sessions() as session:
+        session.add(
+            StaffMember(
+                id=staff_id,
+                telegram_user_id=7003,
+                email="suspended@example.com",
+                auth_user_id="5ac5d72b-2ac9-4f1c-9d13-b4ad43ec9c0e",
+                display_name="Suspended Agent",
+                role="support",
+                is_active=False,
+            )
+        )
+        session.add(
+            StaffSession(
+                id=str(uuid4()),
+                staff_id=staff_id,
+                token_hash="a" * 64,
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+            )
+        )
+        await session.commit()
+    try:
+        async with database.sessions() as session:
+            assert await ConversationRepository(session).get_active_staff(7003) is None
+        async with database.sessions() as session:
+            stored = await session.scalar(select(StaffSession))
+            assert stored.revoked_at is not None
     finally:
         await database.close()
