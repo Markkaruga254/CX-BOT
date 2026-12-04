@@ -107,7 +107,7 @@ class OutboundMessageDispatcher:
             ):
                 outbox.status = "cancelled"
                 outbox.updated_at = datetime.now(UTC)
-                if draft.status in {"queued", "approved"}:
+                if draft is not None and draft.status in {"queued", "approved"}:
                     draft.status = "stale"
                     draft.updated_at = datetime.now(UTC)
                 if approval is not None and approval.status == "approved":
