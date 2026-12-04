@@ -2,7 +2,7 @@ import secrets
 
 from fastapi import APIRouter, Header, HTTPException
 
-from app.agent.provider import VertexQualificationProvider
+from app.agent.provider import GeminiQualificationProvider
 from app.agent.schemas import QualificationRequest, QualificationResponse
 from app.agent.service import LeadQualificationAgent
 from app.config import get_settings
@@ -23,7 +23,7 @@ async def qualify_lead(
     if not x_agent_api_key or not secrets.compare_digest(x_agent_api_key, expected):
         raise HTTPException(status_code=401, detail="Invalid agent API key")
     try:
-        agent = LeadQualificationAgent(provider=VertexQualificationProvider(settings))
+        agent = LeadQualificationAgent(provider=GeminiQualificationProvider(settings))
         return await agent.handle(request)
     except ValueError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
