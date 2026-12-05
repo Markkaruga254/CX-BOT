@@ -15,7 +15,7 @@ The next migration adds:
 - `leads`: one native lead per source conversation, with qualification and pipeline state.
 - `opportunities`: sales opportunities linked to leads, with amount, currency and stage.
 - `follow_ups`: staff-owned follow-up tasks linked to leads/opportunities.
-- `reply_drafts`: customer-facing text held for review, never sent by the agent worker.
+- `reply_drafts`: generated customer-facing text retained alongside autonomous outbox delivery state.
 - `approval_requests`: immutable action payload snapshot, SHA-256 hash, reviewer and execution state.
 - `outbound_messages`: transactional outbox for staff-approved Telegram replies, with sent/failed/unknown states.
 - `audit_events`: record of system/staff actions and approval outcomes.
@@ -40,13 +40,13 @@ The application connection pool is intentionally small for Cloud Run horizontal 
 The model may suggest facts and draft content, but it cannot write directly to the lead-management tables.
 
 1. A customer turn is persisted with its conversation and qualification state.
-2. The agent output is stored as a `reply_drafts` row and a `reply.send` approval request.
-3. A qualified enquiry creates a `lead.create` approval proposal containing a canonical payload snapshot.
+2. The customer-facing reply is stored with a durable outbox record and delivered autonomously; delivery status is recorded separately from CRM approval.
+3. A qualified buying enquiry creates a `lead.create` approval proposal containing a canonical payload snapshot. If a lead already exists for the conversation, changed qualification facts create a `lead.update` proposal instead.
 4. Every approval proposal has a stable idempotency key and SHA-256 hash of the exact payload.
 5. An active, provisioned staff member must approve or reject the proposal. The backend checks role permissions; a Telegram display name or model output is never an authorization signal.
 6. Lead/opportunity/follow-up approvals execute their native database write in the same transaction as the approval and audit event.
-7. Reply approval changes the draft to `approved` and inserts an outbox row in the same transaction.
-8. The staff command then dispatches the approved reply. Success is recorded with the Telegram message ID. Ambiguous network outcomes become `unknown` and are never retried automatically.
+7. Customer reply delivery remains autonomous: the draft and outbox row are committed together, then the worker dispatches the reply and records the Telegram message ID.
+8. Ambiguous network outcomes become `unknown` and are never retried automatically. CRM writes remain separate and require staff approval.
 
 Current roles:
 
