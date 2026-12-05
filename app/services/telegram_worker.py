@@ -36,6 +36,10 @@ async def run_telegram_worker(
                             (
                                 (TelegramUpdateProcessing.status == "failed")
                                 & (TelegramUpdateProcessing.attempt_count < 5)
+                                & (
+                                    TelegramUpdateProcessing.claimed_at.is_(None)
+                                    | (TelegramUpdateProcessing.claimed_at <= datetime.now(UTC))
+                                )
                             ),
                             (
                                 (TelegramUpdateProcessing.status == "processing")
