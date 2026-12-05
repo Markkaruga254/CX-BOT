@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     database_url: SecretStr | None = None
     supabase_url: str | None = None
     supabase_anon_key: SecretStr | None = None
+    staff_demo_password_auth_enabled: bool = False
 
     @field_validator("agency_timezone")
     @classmethod
