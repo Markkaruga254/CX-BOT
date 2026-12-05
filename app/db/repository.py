@@ -258,7 +258,9 @@ class ConversationRepository:
                 last_error=None,
             )
         )
-        result = await self._session.execute(statement)
+        result = await self._session.execute(
+            statement.execution_options(synchronize_session=False)
+        )
         await self._session.commit()
         return result.rowcount == 1
 
