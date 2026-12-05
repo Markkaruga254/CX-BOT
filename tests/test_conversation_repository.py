@@ -1,10 +1,16 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.db.models import Base, Conversation, Message, TelegramUpdateReceipt
+from app.db.models import (
+    Base,
+    Conversation,
+    Message,
+    TelegramUpdateProcessing,
+    TelegramUpdateReceipt,
+)
 from app.db.repository import ConversationRepository
 from app.integrations.telegram import TelegramUpdate
 
@@ -87,3 +93,30 @@ async def test_non_message_update_is_still_deduplicated(session_factory):
         assert await repository.record_telegram_update(update) is False
         count = await session.scalar(select(func.count()).select_from(Conversation))
         assert count == 0
+
+
+@pytest.mark.asyncio
+async def test_failed_update_uses_durable_exponential_retry_schedule(session_factory):
+    async with session_factory() as session:
+        session.add(
+            TelegramUpdateProcessing(
+                update_id="retry-1",
+                status="processing",
+                attempt_count=2,
+                claimed_at=datetime.now(UTC),
+            )
+        )
+        await session.commit()
+
+        repository = ConversationRepository(session)
+        await repository.mark_update_failed("retry-1", "temporary provider error")
+
+        state = await session.get(TelegramUpdateProcessing, "retry-1")
+        assert state is not None
+        assert state.status == "failed"
+        assert state.claimed_at is not None
+        assert await repository.claim_update("retry-1") is False
+
+        state.claimed_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.commit()
+        assert await repository.claim_update("retry-1") is True

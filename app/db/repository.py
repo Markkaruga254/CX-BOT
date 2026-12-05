@@ -1,5 +1,6 @@
 import hashlib
 import json
+import random
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -235,7 +236,15 @@ class ConversationRepository:
             .where(
                 TelegramUpdateProcessing.update_id == update_id,
                 or_(
-                    TelegramUpdateProcessing.status.in_(["pending", "failed"]),
+                    TelegramUpdateProcessing.status == "pending",
+                    (
+                        (TelegramUpdateProcessing.status == "failed")
+                        & (TelegramUpdateProcessing.attempt_count < 5)
+                        & (
+                            TelegramUpdateProcessing.claimed_at.is_(None)
+                            | (TelegramUpdateProcessing.claimed_at <= now)
+                        )
+                    ),
                     (
                         (TelegramUpdateProcessing.status == "processing")
                         & (TelegramUpdateProcessing.claimed_at < stale_before)
@@ -249,18 +258,33 @@ class ConversationRepository:
                 last_error=None,
             )
         )
-        result = await self._session.execute(statement)
+        result = await self._session.execute(
+            statement.execution_options(synchronize_session=False)
+        )
         await self._session.commit()
         return result.rowcount == 1
 
     async def mark_update_failed(self, update_id: str, error: str) -> None:
+        state = await self._session.get(TelegramUpdateProcessing, update_id)
+        if state is None or state.status != "processing":
+            return
+        # Reuse the lease timestamp as a durable retry-after value while failed;
+        # no schema migration is needed. The worker and claim guard both enforce it.
+        delay_seconds = min(2 ** max(state.attempt_count - 1, 0), 30)
+        retry_after = datetime.now(UTC) + timedelta(
+            seconds=delay_seconds + random.uniform(0, 1)
+        )
         await self._session.execute(
             update(TelegramUpdateProcessing)
             .where(
                 TelegramUpdateProcessing.update_id == update_id,
                 TelegramUpdateProcessing.status == "processing",
             )
-            .values(status="failed", last_error=error[:1000], claimed_at=None)
+            .values(
+                status="failed",
+                last_error=error[:1000],
+                claimed_at=retry_after,
+            )
         )
         await self._session.commit()
 

@@ -1,3 +1,4 @@
+import logging
 import secrets
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
@@ -7,6 +8,8 @@ from app.config import get_settings
 from app.db.repository import ConversationRepository
 from app.integrations.telegram import TelegramUpdate
 from app.services.staff_portal_routing import is_staff_portal_request
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/webhooks", tags=["telegram"])
 
@@ -110,6 +113,11 @@ async def receive_telegram_update(
         ) from exc
 
     if settings.telegram_agent_enabled and eligible and not processed:
+        logger.info(
+            "telegram_update_queued update_id=%s newly_recorded=%s",
+            update.update_id,
+            recorded,
+        )
         return {
             "status": "queued" if recorded else "duplicate",
             "update_id": update.update_id,

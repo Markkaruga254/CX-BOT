@@ -1,3 +1,5 @@
+from datetime import UTC, datetime, timedelta
+
 import httpx
 import pytest
 from sqlalchemy import select
@@ -163,8 +165,13 @@ async def test_update_claim_is_exclusive_and_failed_work_can_retry():
             await repository.mark_update_failed("778", "temporary provider failure")
         async with database.sessions() as session:
             repository = ConversationRepository(session)
+            assert await repository.claim_update("778") is False
+            state = await session.get(TelegramUpdateProcessing, "778")
+            state.claimed_at = datetime.now(UTC) - timedelta(seconds=1)
+            await session.commit()
             assert await repository.claim_update("778") is True
             state = await session.get(TelegramUpdateProcessing, "778")
+            await session.refresh(state)
             assert state.attempt_count == 2
             assert state.status == "processing"
             assert state.last_error is None
