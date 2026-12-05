@@ -504,9 +504,8 @@ class ConversationRepository:
                 )
             )
 
-        # The public customer assistant is a conversational bot, not a CRM
-        # workflow. It stores qualification context but never creates approval
-        # requests or CRM records as a side effect of a customer message.
+        # Customer replies remain autonomous. Qualified buying enquiries above
+        # create approval proposals only; staff approval performs CRM writes.
 
         await self.mark_update_processed(update_id, commit=False)
         await self._session.commit()
