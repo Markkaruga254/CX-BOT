@@ -338,16 +338,13 @@ class ConversationRepository:
         conversation.qualification_state = qualification_state
         conversation.updated_at = now
 
-        # Persist a qualified buying enquiry before its customer-facing handoff
-        # reply is queued. The unique conversation constraint makes this
-        # idempotent across Telegram retries and duplicate worker execution.
+        # Qualified buying enquiries become staff-reviewable CRM proposals.
+        # Customer messages never write directly to the leads table.
         if (
             qualification_state.get("status") == "qualified"
             and qualification_state.get("intent") == "buying"
         ):
-            lead_values = {
-                "id": str(uuid4()),
-                "conversation_id": conversation_id,
+            proposal_values = {
                 "contact_name": qualification_state.get("contact_name"),
                 "business_name": qualification_state.get("business_name"),
                 "contact_phone": qualification_state.get("contact_phone"),
@@ -358,43 +355,87 @@ class ConversationRepository:
                 "location": qualification_state.get("location"),
                 "intent": "buying",
                 "summary": qualification_state.get("summary") or "",
-                "qualification_confidence": qualification_state.get("confidence") or 0.0,
-                "status": "new",
+                "confidence": float(qualification_state.get("confidence") or 0.0),
                 "source_channel": conversation.channel,
             }
-            dialect = self._session.bind.dialect.name if self._session.bind else ""
-            if dialect == "postgresql":
-                lead_insert = pg_insert(Lead).values(**lead_values).on_conflict_do_nothing(
-                    index_elements=["conversation_id"]
-                )
-                inserted = (await self._session.execute(lead_insert)).rowcount == 1
-            elif dialect == "sqlite":
-                lead_insert = sqlite_insert(Lead).values(**lead_values).on_conflict_do_nothing(
-                    index_elements=["conversation_id"]
-                )
-                inserted = (await self._session.execute(lead_insert)).rowcount == 1
+            existing_lead = await self._session.scalar(
+                select(Lead).where(Lead.conversation_id == conversation_id)
+            )
+            if existing_lead is None:
+                action_type = "lead.create"
+                target_id = None
+                payload = {
+                    "conversation_id": conversation_id,
+                    **proposal_values,
+                }
             else:
-                existing_lead = await self._session.scalar(
-                    select(Lead.id).where(Lead.conversation_id == conversation_id)
+                action_type = "lead.update"
+                target_id = existing_lead.id
+                payload = {}
+                for key, value in proposal_values.items():
+                    if key in {"intent", "source_channel"}:
+                        continue
+                    current_value = (
+                        existing_lead.qualification_confidence
+                        if key == "confidence"
+                        else getattr(existing_lead, key)
+                    )
+                    if current_value != value:
+                        payload[key] = value
+
+            if payload:
+                payload_hash = self._payload_hash(payload)
+                idempotency_key = (
+                    f"{action_type}:{conversation_id}:{payload_hash}"
                 )
-                inserted = existing_lead is None
-                if inserted:
-                    self._session.add(Lead(**lead_values))
-            if inserted:
-                self._session.add(
-                    AuditEvent(
-                        id=str(uuid4()),
-                        actor_type="system",
-                        action="lead.qualified_handoff_created",
-                        entity_type="lead",
-                        entity_id=lead_values["id"],
-                        after_state={"status": "new", "intent": "buying"},
-                        metadata_json={
-                            "conversation_id": conversation_id,
-                            "handoff": "persisted_before_customer_reply",
-                        },
+                existing_request = await self._session.scalar(
+                    select(ApprovalRequest).where(
+                        ApprovalRequest.idempotency_key == idempotency_key
                     )
                 )
+                if existing_request is None:
+                    previous_proposals = await self._session.scalars(
+                        select(ApprovalRequest).where(
+                            ApprovalRequest.conversation_id == conversation_id,
+                            ApprovalRequest.action_type == action_type,
+                            ApprovalRequest.status == "pending",
+                        )
+                    )
+                    for previous in previous_proposals:
+                        if previous.payload_hash != payload_hash:
+                            previous.status = "stale"
+                            previous.updated_at = now
+
+                    self._session.add(
+                        ApprovalRequest(
+                            id=str(uuid4()),
+                            action_type=action_type,
+                            status="pending",
+                            target_type="lead",
+                            target_id=target_id,
+                            conversation_id=conversation_id,
+                            idempotency_key=idempotency_key,
+                            payload=payload,
+                            payload_hash=payload_hash,
+                        )
+                    )
+                    self._session.add(
+                        AuditEvent(
+                            id=str(uuid4()),
+                            actor_type="system",
+                            action=f"{action_type}.proposed",
+                            entity_type="lead",
+                            entity_id=target_id,
+                            after_state={
+                                "approval_status": "pending",
+                                "action_type": action_type,
+                            },
+                            metadata_json={
+                                "conversation_id": conversation_id,
+                                "idempotency_key": idempotency_key,
+                            },
+                        )
+                    )
 
         # A new customer turn makes every earlier unreviewed or approved-but-
         # undispatched reply unsafe to send.
