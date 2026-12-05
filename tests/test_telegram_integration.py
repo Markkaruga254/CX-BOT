@@ -77,3 +77,34 @@ async def test_send_message_rejects_blank_text() -> None:
     client = TelegramClient("test-token")
     with pytest.raises(ValueError, match="cannot be empty"):
         await client.send_message(42, "  ")
+
+
+@pytest.mark.asyncio
+async def test_set_webhook_subscribes_to_messages_and_callback_queries() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+    client = TelegramClient("test-token", transport=httpx.MockTransport(handler))
+    result = await client.set_webhook(
+        "https://cx-bot-staging.onrender.com/api/v1/webhooks/telegram",
+        secret_token="staging-webhook-secret",
+    )
+
+    assert result is True
+    assert requests[0].url.path.endswith("/setWebhook")
+    assert requests[0].read() == (
+        b'{"url":"https://cx-bot-staging.onrender.com/api/v1/webhooks/telegram",'
+        b'"secret_token":"staging-webhook-secret",'
+        b'"allowed_updates":["message","callback_query"],'
+        b'"drop_pending_updates":false}'
+    )
+
+
+@pytest.mark.asyncio
+async def test_set_webhook_rejects_non_https_url() -> None:
+    client = TelegramClient("test-token")
+    with pytest.raises(ValueError, match="HTTPS"):
+        await client.set_webhook("http://example.com/hook", secret_token="secret")
