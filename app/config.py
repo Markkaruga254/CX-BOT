@@ -19,7 +19,12 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     api_prefix: str = "/api/v1"
     gemini_api_key: SecretStr | None = None
+    gemini_provider: Literal["developer_api", "vertex_ai"] = "developer_api"
     gemini_model: str = "gemini-3.8-flash"
+    google_cloud_project: str | None = None
+    google_cloud_location: str = "global"
+    gemini_request_timeout_ms: int = 20000
+    gemini_retry_attempts: int = 2
     agency_profile: str = (
         "You are the customer assistant for a marketing agency. "
         "Use only active services and verified agency knowledge supplied from the database. "
