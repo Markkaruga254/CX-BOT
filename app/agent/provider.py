@@ -5,8 +5,8 @@ from datetime import datetime
 from typing import Protocol
 from zoneinfo import ZoneInfo
 
-from google.genai import types
 from google import genai
+from google.genai import types
 
 from app.agent.schemas import AgentTurn, ConversationMessage, QualificationExtraction
 from app.config import Settings
