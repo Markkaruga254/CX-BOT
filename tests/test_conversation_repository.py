@@ -95,7 +95,6 @@ async def test_non_message_update_is_still_deduplicated(session_factory):
         assert count == 0
 
 
-
 @pytest.mark.asyncio
 async def test_failed_update_uses_durable_exponential_retry_schedule(session_factory):
     async with session_factory() as session:
