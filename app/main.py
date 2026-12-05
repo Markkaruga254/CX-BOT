@@ -46,8 +46,11 @@ async def lifespan(application: FastAPI):
                 "DATABASE_URL": database,
                 "TELEGRAM_BOT_TOKEN": settings.telegram_bot_token,
                 "TELEGRAM_WEBHOOK_SECRET": settings.telegram_webhook_secret,
-                "GEMINI_API_KEY": settings.gemini_api_key,
             }
+            if settings.gemini_provider == "vertex_ai":
+                required["GOOGLE_CLOUD_PROJECT"] = settings.google_cloud_project
+            else:
+                required["GEMINI_API_KEY"] = settings.gemini_api_key
             if (
                 settings.telegram_customer_access_mode == "allowlist"
                 and settings.telegram_allowed_user_id is None
