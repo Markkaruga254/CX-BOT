@@ -171,6 +171,7 @@ async def test_update_claim_is_exclusive_and_failed_work_can_retry():
             await session.commit()
             assert await repository.claim_update("778") is True
             state = await session.get(TelegramUpdateProcessing, "778")
+            await session.refresh(state)
             assert state.attempt_count == 2
             assert state.status == "processing"
             assert state.last_error is None
