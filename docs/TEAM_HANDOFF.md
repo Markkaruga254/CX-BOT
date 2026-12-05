@@ -14,7 +14,7 @@ This handoff supersedes the older ERPNext/CRM integration notes. CX-BOT is now b
 - Telegram experience: customer and staff workflows are both in scope.
 - First-release priority: a reliable demonstration.
 - CRM approval policy: every CRM-changing action requires staff approval.
-- Customer responses: draft-first; never send unreviewed customer-facing messages.
+- Customer responses: contextual replies are delivered autonomously; CRM-changing actions remain staff-approval-gated.
 - Keep the first release narrow. No arbitrary tool execution, autonomous sales decisions or broad ERP functionality.
 
 ## Current architecture
@@ -26,7 +26,7 @@ This handoff supersedes the older ERPNext/CRM integration notes. CX-BOT is now b
 - Google Secret Manager for runtime credentials.
 - Backend authorization and validation are authoritative; Gemini has no direct database or credential access.
 
-The existing Telegram ingestion, message persistence, contextual agent and Cloud Tasks worker remain in place. Customer replies are drafts until approved by active staff. Provisioned staff use Telegram `/inbox`, `/approve` and `/reject` commands. Approved replies are dispatched through a durable outbox; ambiguous delivery is never retried automatically. Qualified enquiries become lead proposals; no lead row is created before staff approval. The operations runtime adds database-backed verified agency context, an explicit public/allowlist customer access policy, CRM lead/pipeline read commands, approval-gated follow-up and opportunity proposals, an admin-controlled agency knowledge lifecycle and bounded model-generated action proposals. The model can propose opportunity/follow-up actions, but the backend stores them as approval requests and never executes model-originated CRM writes directly.
+The existing Telegram ingestion, message persistence, contextual agent and Cloud Tasks worker remain in place. Customer replies are delivered autonomously through a durable outbox, with sent/failed/unknown delivery state. Qualified buying enquiries become `lead.create` proposals; no lead row is created before active sales/admin staff approval. Provisioned staff use Telegram `/inbox`, `/approve` and `/reject` commands to review CRM proposals. The operations runtime adds database-backed verified agency context, an explicit public/allowlist customer access policy, CRM lead/pipeline read commands, approval-gated follow-up and opportunity proposals, an admin-controlled agency knowledge lifecycle and bounded model-generated action proposals. The model can propose opportunity/follow-up actions, but the backend stores them as approval requests and never executes model-originated CRM writes directly.
 
 ## Repository state
 
@@ -81,7 +81,7 @@ Approval rules:
 - Approval binds to a canonical payload hash; changed payloads are marked stale and must be reviewed again.
 - A new customer message makes older unreviewed reply drafts stale.
 - Approving a lead proposal creates the native lead record and audit event atomically.
-- Approving a reply draft creates an outbox row in the same transaction. The staff command dispatches it and records the Telegram message ID. Ambiguous delivery is marked `unknown` and must be manually checked before any retry.
+- Customer reply drafts and outbox rows are committed together and dispatched autonomously. Delivery records the Telegram message ID; ambiguous delivery is marked `unknown` and must be manually checked before any retry.
 
 ## Current staff operations
 
@@ -99,7 +99,7 @@ Customer access is controlled by `TELEGRAM_CUSTOMER_ACCESS_MODE`. The default `a
 
 - Never commit credentials, database URLs, Telegram tokens or private customer data.
 - Do not enable the Telegram agent or change Cloud Run settings without an explicit rollout decision.
-- Do not send customer messages, create leads/opportunities or schedule follow-ups without the required staff approval.
+- Do not create or update leads, opportunities or follow-ups without the required staff approval. Customer replies may be delivered autonomously using verified agency context.
 - Do not drop, recreate or truncate the existing conversation tables.
 - Apply hosted schema changes only through a reviewed Alembic migration command, not application startup.
 - Production activation requires separate approval.
