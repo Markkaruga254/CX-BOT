@@ -65,7 +65,7 @@ Return only the requested structured JSON response."""
 
 
 class GeminiQualificationProvider:
-    """Qualification provider using the Gemini Developer API (API-key auth)."""
+    """Qualification provider using Gemini Developer API or Vertex AI."""
 
     def __init__(self, settings: Settings) -> None:
         retry_options = types.HttpRetryOptions(
