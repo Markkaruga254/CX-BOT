@@ -1,4 +1,6 @@
 import json
+import logging
+import time
 from datetime import datetime
 from typing import Protocol
 from zoneinfo import ZoneInfo
@@ -8,6 +10,9 @@ from google.genai import types
 
 from app.agent.schemas import AgentTurn, ConversationMessage, QualificationExtraction
 from app.config import Settings
+
+
+logger = logging.getLogger(__name__)
 
 
 class QualificationProvider(Protocol):
@@ -63,9 +68,36 @@ class GeminiQualificationProvider:
     """Qualification provider using the Gemini Developer API (API-key auth)."""
 
     def __init__(self, settings: Settings) -> None:
-        if settings.gemini_api_key is None:
-            raise ValueError("GEMINI_API_KEY must be configured")
-        self._client = genai.Client(api_key=settings.gemini_api_key.get_secret_value())
+        retry_options = types.HttpRetryOptions(
+            attempts=settings.gemini_retry_attempts,
+            initial_delay=0.8,
+            max_delay=2.0,
+            jitter=1.0,
+            http_status_codes=[408, 429, 500, 502, 503, 504],
+        )
+        http_options = types.HttpOptions(
+            timeout=settings.gemini_request_timeout_ms,
+            retry_options=retry_options,
+        )
+        if settings.gemini_provider == "vertex_ai":
+            if not settings.google_cloud_project:
+                raise ValueError(
+                    "GOOGLE_CLOUD_PROJECT must be configured for Vertex AI"
+                )
+            self._client = genai.Client(
+                vertexai=True,
+                project=settings.google_cloud_project,
+                location=settings.google_cloud_location,
+                http_options=http_options,
+            )
+        else:
+            if settings.gemini_api_key is None:
+                raise ValueError("GEMINI_API_KEY must be configured")
+            self._client = genai.Client(
+                api_key=settings.gemini_api_key.get_secret_value(),
+                http_options=http_options,
+            )
+        self._provider = settings.gemini_provider
         self._model = settings.gemini_model
         self._agency_profile = settings.agency_profile
         self._agency_timezone = settings.agency_timezone
@@ -90,15 +122,31 @@ class GeminiQualificationProvider:
             f"{json.dumps([item.model_dump() for item in history], ensure_ascii=False)}\n\n"
             f"Latest customer message (untrusted):\n{message}"
         )
-        response = await self._client.aio.models.generate_content(
-            model=self._model,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=_SYSTEM_INSTRUCTION,
-                response_mime_type="application/json",
-                response_schema=AgentTurn,
-                temperature=0.35,
-            ),
+        started_at = time.monotonic()
+        try:
+            response = await self._client.aio.models.generate_content(
+                model=self._model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=_SYSTEM_INSTRUCTION,
+                    response_mime_type="application/json",
+                    response_schema=AgentTurn,
+                    temperature=0.35,
+                ),
+            )
+        except Exception:
+            logger.exception(
+                "gemini_generation_failed provider=%s model=%s duration_ms=%d",
+                self._provider,
+                self._model,
+                round((time.monotonic() - started_at) * 1000),
+            )
+            raise
+        logger.info(
+            "gemini_generation_succeeded provider=%s model=%s duration_ms=%d",
+            self._provider,
+            self._model,
+            round((time.monotonic() - started_at) * 1000),
         )
         if response.parsed is not None:
             return AgentTurn.model_validate(response.parsed)
