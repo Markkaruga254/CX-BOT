@@ -47,7 +47,9 @@ class StaffAuthenticationService:
         digest = hashlib.pbkdf2_hmac(
             "sha256", password.encode("utf-8"), salt, cls.PASSWORD_ITERATIONS
         )
-        encode = lambda value: base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
+        def encode(value: bytes) -> str:
+            return base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
+
         return f"pbkdf2_sha256${cls.PASSWORD_ITERATIONS}${encode(salt)}${encode(digest)}"
 
     @classmethod
@@ -61,7 +63,9 @@ class StaffAuthenticationService:
             iterations = int(iterations_text)
             if iterations < 200_000 or iterations > 1_000_000:
                 return False
-            decode = lambda value: base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+            def decode(value: str) -> bytes:
+                return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+
             salt = decode(salt_text)
             expected = decode(digest_text)
             actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
