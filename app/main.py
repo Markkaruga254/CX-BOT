@@ -62,14 +62,23 @@ async def lifespan(application: FastAPI):
             agent = LeadQualificationAgent(
                 provider=GeminiQualificationProvider(settings)
             )
-            staff_authentication = None
+            demo_password_auth = settings.staff_demo_password_auth_enabled
+            if demo_password_auth and settings.app_env.lower() != "staging":
+                raise RuntimeError(
+                    "STAFF_DEMO_PASSWORD_AUTH_ENABLED is permitted only when APP_ENV=staging"
+                )
+            auth_client = None
             if settings.supabase_url and settings.supabase_anon_key:
+                auth_client = SupabaseAuthClient(
+                    project_url=settings.supabase_url,
+                    anon_key=settings.supabase_anon_key.get_secret_value(),
+                )
+            staff_authentication = None
+            if auth_client is not None or demo_password_auth:
                 staff_authentication = StaffAuthenticationService(
                     database=database,
-                    auth=SupabaseAuthClient(
-                        project_url=settings.supabase_url,
-                        anon_key=settings.supabase_anon_key.get_secret_value(),
-                    ),
+                    auth=auth_client,
+                    demo_password_auth=demo_password_auth,
                 )
             application.state.telegram_processor = TelegramConversationProcessor(
                 database=database,
