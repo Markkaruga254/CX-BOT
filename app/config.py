@@ -2,7 +2,7 @@ from functools import lru_cache
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -23,8 +23,8 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.8-flash"
     google_cloud_project: str | None = None
     google_cloud_location: str = "global"
-    gemini_request_timeout_ms: int = 20000
-    gemini_retry_attempts: int = 2
+    gemini_request_timeout_ms: int = Field(default=20000, ge=1000, le=60000)
+    gemini_retry_attempts: int = Field(default=2, ge=1, le=3)
     agency_profile: str = (
         "You are the customer assistant for a marketing agency. "
         "Use only active services and verified agency knowledge supplied from the database. "
