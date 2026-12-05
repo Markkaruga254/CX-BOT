@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import or_, select
@@ -47,12 +48,23 @@ async def run_telegram_worker(
                 update_ids = list(result.all())
 
             for update_id in update_ids:
+                started_at = time.monotonic()
                 try:
                     await processor.process_update(update_id)
                 except asyncio.CancelledError:
                     raise
                 except Exception:
-                    logger.exception("Telegram update processing failed: %s", update_id)
+                    logger.exception(
+                        "telegram_update_processing_failed update_id=%s duration_ms=%d",
+                        update_id,
+                        round((time.monotonic() - started_at) * 1000),
+                    )
+                else:
+                    logger.info(
+                        "telegram_update_processing_finished update_id=%s duration_ms=%d",
+                        update_id,
+                        round((time.monotonic() - started_at) * 1000),
+                    )
 
             try:
                 await processor.dispatch_pending_outbox(batch_size=batch_size)
