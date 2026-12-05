@@ -5,7 +5,7 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from app.db.database import Database
 from app.db.models import AuditEvent, StaffLoginChallenge, StaffMember, StaffSession
@@ -78,6 +78,19 @@ class StaffAuthenticationService:
         if len(normalized) > 320 or "@" not in normalized:
             raise StaffLoginError("Enter a valid work email address.")
         async with self._database.sessions() as session:
+            now = datetime.now(UTC)
+            if self._demo_password_auth:
+                recent_failures = await session.scalar(
+                    select(func.coalesce(func.sum(StaffLoginChallenge.failed_attempts), 0)).where(
+                        StaffLoginChallenge.telegram_user_id == telegram_user_id,
+                        StaffLoginChallenge.created_at > now - timedelta(hours=1),
+                    )
+                )
+                if recent_failures >= self.MAX_PASSWORD_ATTEMPTS * 2:
+                    return (
+                        "If that email belongs to an active provisioned staff account, "
+                        "a demo sign-in request is ready. Try again later."
+                    )
             staff = await session.scalar(
                 select(StaffMember).where(
                     StaffMember.email == normalized, StaffMember.is_active.is_(True)
@@ -100,13 +113,21 @@ class StaffAuthenticationService:
                             "a sign-in code has been sent. Use /staff verify <6-digit-code>. "
                             "The pairing request expires in 10 minutes."
                         )
+                await session.execute(
+                    update(StaffLoginChallenge)
+                    .where(
+                        StaffLoginChallenge.telegram_user_id == telegram_user_id,
+                        StaffLoginChallenge.consumed_at.is_(None),
+                    )
+                    .values(consumed_at=now)
+                )
                 session.add(
                     StaffLoginChallenge(
                         id=str(uuid4()),
                         staff_id=staff.id,
                         telegram_user_id=telegram_user_id,
                         challenge_hash=self._hash(secrets.token_urlsafe(24)),
-                        expires_at=datetime.now(UTC) + self.CHALLENGE_TTL,
+                        expires_at=now + self.CHALLENGE_TTL,
                     )
                 )
                 await session.commit()
