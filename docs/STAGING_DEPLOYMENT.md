@@ -125,3 +125,31 @@ The webhook-only path uses the existing Supabase PostgreSQL database through the
 To stop Telegram delivery while preserving the service for inspection, remove or replace the Telegram webhook using an authorized Bot API workflow. Do not delete the Cloud Run service, Supabase project, database records or secrets as a first response to an incident.
 
 For application rollback, deploy a known-good revision or route traffic to it using Cloud Run revision controls. Do not rotate credentials or change database schema as an unverified troubleshooting step.
+
+
+## Vertex AI response reliability (staging)
+
+CX-BOT can use Vertex AI without changing the Telegram webhook, PostgreSQL queue,
+conversation processor, or outbound outbox. Keep the provider on `developer_api`
+until the GCP project and runtime credentials are configured and tested.
+
+1. Enable the Vertex AI API in the staging GCP project and confirm billing is active.
+2. Grant the staging runtime identity `roles/aiplatform.user` on that project.
+3. Prefer workload identity / an attached service account (for Cloud Run). If the
+   existing Render staging service is retained temporarily, use a protected Render
+   Secret File for a service-account credential only if workload identity federation
+   is not available; set `GOOGLE_APPLICATION_CREDENTIALS` to that file path. Never
+   commit the key or paste it into chat, source files, or ordinary logs.
+4. Set `GEMINI_PROVIDER=vertex_ai`, `GOOGLE_CLOUD_PROJECT` to the project ID,
+   `GOOGLE_CLOUD_LOCATION=global`, and keep `GEMINI_MODEL` on a model enabled
+   for that project.
+5. The application uses a 20-second request timeout and two total attempts with
+   bounded exponential backoff and jitter. Failed Telegram updates are rescheduled
+   in PostgreSQL with exponential delays and a five-attempt ceiling.
+6. Verify logs for `gemini_generation_succeeded`,
+   `telegram_update_queued`, and `telegram_update_processing_finished`.
+   Then test a real staging Telegram message and confirm it is delivered once.
+
+Vertex AI can also return transient 429/5xx responses. Retries reduce transient
+failures but do not guarantee availability. Keep the existing provider and staging
+deployment available as rollback until the Vertex test passes.
