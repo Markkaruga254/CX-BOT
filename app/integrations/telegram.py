@@ -63,6 +63,35 @@ class TelegramClient:
         self._timeout = timeout
         self._transport = transport
 
+    async def set_webhook(
+        self,
+        url: str,
+        *,
+        secret_token: str,
+        allowed_updates: list[str] | None = None,
+    ) -> bool:
+        """Register the webhook and explicitly subscribe to callback queries."""
+        if not url.startswith("https://"):
+            raise ValueError("Telegram webhook URL must use HTTPS")
+        if not secret_token:
+            raise ValueError("Telegram webhook secret cannot be empty")
+        payload = {
+            "url": url,
+            "secret_token": secret_token,
+            "allowed_updates": allowed_updates or ["message", "callback_query"],
+            "drop_pending_updates": False,
+        }
+        async with httpx.AsyncClient(
+            timeout=self._timeout, transport=self._transport
+        ) as client:
+            response = await client.post(f"{self._base_url}/setWebhook", json=payload)
+            response.raise_for_status()
+            result = response.json()
+        if not result.get("ok"):
+            description = result.get("description", "Unknown Telegram API error")
+            raise TelegramAPIError(description)
+        return bool(result.get("result"))
+
     async def answer_callback_query(
         self, callback_query_id: str, *, text: str | None = None, show_alert: bool = False
     ) -> bool:

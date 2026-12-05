@@ -48,25 +48,38 @@ async def lifespan(application: FastAPI):
                 "TELEGRAM_WEBHOOK_SECRET": settings.telegram_webhook_secret,
                 "GEMINI_API_KEY": settings.gemini_api_key,
             }
-            missing = [name for name, value in required.items() if not value]
             if (
                 settings.telegram_customer_access_mode == "allowlist"
                 and settings.telegram_allowed_user_id is None
             ):
-                missing.append("TELEGRAM_ALLOWED_USER_ID")
+                required["TELEGRAM_ALLOWED_USER_ID"] = None
+            missing = [name for name, value in required.items() if not value]
             if missing:
                 raise RuntimeError(
                     "TELEGRAM_AGENT_ENABLED requires: " + ", ".join(missing)
                 )
 
-            agent = LeadQualificationAgent(
-                provider=GeminiQualificationProvider(settings)
-            )
             demo_password_auth = settings.staff_demo_password_auth_enabled
             if demo_password_auth and settings.app_env.lower() != "staging":
                 raise RuntimeError(
                     "STAFF_DEMO_PASSWORD_AUTH_ENABLED is permitted only when APP_ENV=staging"
                 )
+            if settings.telegram_register_webhook_on_startup:
+                if settings.app_env.lower() != "staging":
+                    raise RuntimeError(
+                        "TELEGRAM_REGISTER_WEBHOOK_ON_STARTUP is permitted only in staging"
+                    )
+                if not settings.telegram_webhook_url:
+                    raise RuntimeError(
+                        "TELEGRAM_REGISTER_WEBHOOK_ON_STARTUP requires TELEGRAM_WEBHOOK_URL"
+                    )
+                if not settings.telegram_webhook_url.startswith(
+                    "https://cx-bot-staging.onrender.com/"
+                ):
+                    raise RuntimeError(
+                        "Staging webhook registration URL must use the CX-BOT staging host"
+                    )
+
             auth_client = None
             if settings.supabase_url and settings.supabase_anon_key:
                 auth_client = SupabaseAuthClient(
@@ -80,12 +93,20 @@ async def lifespan(application: FastAPI):
                     auth=auth_client,
                     demo_password_auth=demo_password_auth,
                 )
+            telegram = TelegramClient(settings.telegram_bot_token.get_secret_value())
+            if settings.telegram_register_webhook_on_startup:
+                await telegram.set_webhook(
+                    settings.telegram_webhook_url,
+                    secret_token=settings.telegram_webhook_secret.get_secret_value(),
+                    allowed_updates=["message", "callback_query"],
+                )
+            agent = LeadQualificationAgent(
+                provider=GeminiQualificationProvider(settings)
+            )
             application.state.telegram_processor = TelegramConversationProcessor(
                 database=database,
                 agent=agent,
-                telegram=TelegramClient(
-                    settings.telegram_bot_token.get_secret_value()
-                ),
+                telegram=telegram,
                 allowed_user_id=settings.telegram_allowed_user_id,
                 customer_access_mode=settings.telegram_customer_access_mode,
                 staff_authentication=staff_authentication,

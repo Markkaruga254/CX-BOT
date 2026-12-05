@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     telegram_production_rollout_approved: bool = False
     telegram_allowed_user_id: int | None = None
     telegram_customer_access_mode: Literal["allowlist", "public"] = "allowlist"
+    telegram_register_webhook_on_startup: bool = False
+    telegram_webhook_url: str | None = None
     agency_timezone: str = "Africa/Nairobi"
     database_url: SecretStr | None = None
     supabase_url: str | None = None
