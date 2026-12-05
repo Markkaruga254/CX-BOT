@@ -385,57 +385,63 @@ class ConversationRepository:
 
             if payload:
                 payload_hash = self._payload_hash(payload)
-                idempotency_key = (
-                    f"{action_type}:{conversation_id}:{payload_hash}"
-                )
+                idempotency_key = f"{action_type}:{conversation_id}:{update_id}"
                 existing_request = await self._session.scalar(
                     select(ApprovalRequest).where(
                         ApprovalRequest.idempotency_key == idempotency_key
                     )
                 )
                 if existing_request is None:
-                    previous_proposals = await self._session.scalars(
-                        select(ApprovalRequest).where(
-                            ApprovalRequest.conversation_id == conversation_id,
-                            ApprovalRequest.action_type == action_type,
-                            ApprovalRequest.status == "pending",
-                        )
+                    previous_proposals = list(
+                        (
+                            await self._session.scalars(
+                                select(ApprovalRequest).where(
+                                    ApprovalRequest.conversation_id == conversation_id,
+                                    ApprovalRequest.action_type == action_type,
+                                    ApprovalRequest.status == "pending",
+                                )
+                            )
+                        ).all()
                     )
+                    matching_pending = False
                     for previous in previous_proposals:
-                        if previous.payload_hash != payload_hash:
+                        if previous.payload_hash == payload_hash:
+                            matching_pending = True
+                        else:
                             previous.status = "stale"
                             previous.updated_at = now
 
-                    self._session.add(
-                        ApprovalRequest(
-                            id=str(uuid4()),
-                            action_type=action_type,
-                            status="pending",
-                            target_type="lead",
-                            target_id=target_id,
-                            conversation_id=conversation_id,
-                            idempotency_key=idempotency_key,
-                            payload=payload,
-                            payload_hash=payload_hash,
+                    if not matching_pending:
+                        self._session.add(
+                            ApprovalRequest(
+                                id=str(uuid4()),
+                                action_type=action_type,
+                                status="pending",
+                                target_type="lead",
+                                target_id=target_id,
+                                conversation_id=conversation_id,
+                                idempotency_key=idempotency_key,
+                                payload=payload,
+                                payload_hash=payload_hash,
+                            )
                         )
-                    )
-                    self._session.add(
-                        AuditEvent(
-                            id=str(uuid4()),
-                            actor_type="system",
-                            action=f"{action_type}.proposed",
-                            entity_type="lead",
-                            entity_id=target_id,
-                            after_state={
-                                "approval_status": "pending",
-                                "action_type": action_type,
-                            },
-                            metadata_json={
-                                "conversation_id": conversation_id,
-                                "idempotency_key": idempotency_key,
-                            },
+                        self._session.add(
+                            AuditEvent(
+                                id=str(uuid4()),
+                                actor_type="system",
+                                action=f"{action_type}.proposed",
+                                entity_type="lead",
+                                entity_id=target_id,
+                                after_state={
+                                    "approval_status": "pending",
+                                    "action_type": action_type,
+                                },
+                                metadata_json={
+                                    "conversation_id": conversation_id,
+                                    "idempotency_key": idempotency_key,
+                                },
+                            )
                         )
-                    )
 
         # A new customer turn makes every earlier unreviewed or approved-but-
         # undispatched reply unsafe to send.
