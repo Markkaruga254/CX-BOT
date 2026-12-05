@@ -181,7 +181,8 @@ class TelegramConversationProcessor:
             try:
                 if is_portal_entry_request and not is_staff_auth_command:
                     response = (
-                        "The CX-BOT staff portal requires an individually provisioned staff account. "
+                        "The CX-BOT staff portal requires an individually provisioned "
+                        "staff account. "
                         "To sign in, send /staff login <work-email>. "
                         "Access is granted only to active, administrator-provisioned staff."
                     )
