@@ -247,7 +247,7 @@ class QualifiedProvider:
 
 
 @pytest.mark.asyncio
-async def test_qualified_conversation_creates_lead_before_handoff_without_approval():
+async def test_qualified_conversation_creates_lead_approval_proposal_before_handoff():
     database = Database("sqlite+aiosqlite:///:memory:")
     await database.initialize()
     update = make_update(779)
@@ -270,17 +270,71 @@ async def test_qualified_conversation_creates_lead_before_handoff_without_approv
         async with database.sessions() as session:
             lead = await session.scalar(select(Lead))
             requests = (await session.scalars(select(ApprovalRequest))).all()
-            assert lead is not None
-            assert lead.conversation_id is not None
-            assert lead.contact_name == "Nia"
-            assert lead.service_interest == "social media marketing"
-            assert lead.status == "new"
-            assert requests == []
+            assert lead is None
+            assert len(requests) == 1
+            assert requests[0].action_type == "lead.create"
+            assert requests[0].status == "pending"
+            assert requests[0].conversation_id is not None
+            assert requests[0].payload["contact_name"] == "Nia"
+            assert requests[0].payload["service_interest"] == "social media marketing"
+            assert requests[0].payload["intent"] == "buying"
             draft = await session.scalar(select(ReplyDraft))
             assert draft is not None
             assert draft.status == "failed"
     finally:
         await database.close()
+
+
+@pytest.mark.asyncio
+async def test_qualified_lead_proposals_are_idempotent_and_stale_when_facts_change():
+    database = Database("sqlite+aiosqlite:///:memory:")
+    await database.initialize()
+    async with database.sessions() as session:
+        repository = ConversationRepository(session)
+        await repository.record_telegram_update(make_update(783))
+        conversation = await repository.get_telegram_conversation("88")
+        state = {
+            "status": "qualified",
+            "contact_name": "Nia",
+            "service_interest": "social media marketing",
+            "budget_range": "KES 20,000-40,000",
+            "timeline": "this month",
+            "intent": "buying",
+            "summary": "Wants social media marketing this month",
+            "confidence": 0.94,
+        }
+        await repository.save_agent_turn(
+            conversation_id=conversation.id,
+            update_id="783",
+            qualification_state=state,
+            reply="Thanks. Our team will review your enquiry.",
+        )
+        changed_state = {**state, "budget_range": "KES 40,000-60,000"}
+        await repository.save_agent_turn(
+            conversation_id=conversation.id,
+            update_id="784",
+            qualification_state=changed_state,
+            reply="Thanks for clarifying your budget.",
+        )
+        await repository.save_agent_turn(
+            conversation_id=conversation.id,
+            update_id="785",
+            qualification_state=changed_state,
+            reply="I have your updated details.",
+        )
+        proposals = (
+            await session.scalars(
+                select(ApprovalRequest)
+                .where(ApprovalRequest.action_type == "lead.create")
+                .order_by(ApprovalRequest.created_at.asc())
+            )
+        ).all()
+        assert len(proposals) == 2
+        assert [item.status for item in proposals].count("stale") == 1
+        assert [item.status for item in proposals].count("pending") == 1
+        assert proposals[0].payload_hash != proposals[1].payload_hash
+        assert await session.scalar(select(Lead)) is None
+    await database.close()
 
 
 @pytest.mark.asyncio
